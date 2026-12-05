@@ -180,6 +180,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .tbl tr:hover td{background:#f8faff}
 .tbl tr.last td{border-bottom:none}
 .tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+/* Round 25 — inline click-to-edit cells (Students/Staff Master) */
+a[data-act="iceEdit"]:hover{background:var(--pri-soft);outline:2px dashed #c7d2fe;outline-offset:-2px}
 .rowact{display:flex;gap:4px;justify-content:flex-end}
 .act-b{width:27px;height:27px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;color:#64748b;border:1px solid transparent}
 .act-b:hover{background:var(--pri-soft);color:var(--pri)}
@@ -223,7 +225,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .kv b{font-weight:600;word-break:break-word}
 
 /* ===== Tabs / misc ===== */
-.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin-bottom:14px;overflow-x:auto}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:2px solid var(--line);margin-bottom:14px}
 .tab{padding:9px 16px;font-size:13px;font-weight:600;color:var(--mut);border-bottom:2.5px solid transparent;margin-bottom:-2px;white-space:nowrap}
 .tab.on{color:var(--pri);border-color:var(--pri)}
 .sec-h{font-size:13px;font-weight:800;color:#334155;margin:18px 0 10px;display:flex;align-items:center;gap:8px}
@@ -330,7 +332,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .switch i{position:absolute;top:2px;left:2px;width:16px;height:16px;background:#fff;border-radius:50%;transition:.15s}
 .switch.on i{left:18px}
 /* submodule quick-tabs */
-.subtabs{display:flex;gap:6px;align-items:center;overflow-x:auto;padding:6px 0 12px;margin-bottom:2px;scrollbar-width:thin}
+.subtabs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0 12px;margin-bottom:2px}
 .subtabs .st-cap{font-size:11px;font-weight:800;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;white-space:nowrap;flex:0 0 auto;padding-right:4px}
 .subtabs .stb{white-space:nowrap;flex:0 0 auto;padding:6px 13px;border-radius:20px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:600;color:#4b5563;cursor:pointer;transition:.15s}
 .subtabs .stb:hover{border-color:var(--pri2);color:var(--pri)}
@@ -340,6 +342,20 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .perm-cell.on{background:var(--ok-soft);border-color:var(--ok);color:var(--ok);font-weight:800}
 canvas.chart{max-width:100%}
 .bank-line{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin-top:6px}
+.card,.g2>*,.g3>*,.g4>*,.g5>*,.kpi-grid>*{min-width:0}
+@media(max-width:760px){.frm[style]{grid-template-columns:1fr!important}.kpi-grid{grid-template-columns:repeat(2,1fr)!important}}
+@media(max-width:800px){
+  .kpi{flex-wrap:wrap}
+  .kpi>*{min-width:0;flex:1 1 140px}
+}
+@media(max-width:760px){
+  .btn{white-space:normal;height:auto;min-height:34px}
+  .page-h>div{flex-wrap:wrap}
+  .mt8,.mt16{flex-wrap:wrap}
+  .tiles{flex-wrap:wrap}
+  .tiles>*{flex:1 1 160px;min-width:0}
+  .idcard{width:100%!important;max-width:340px}
+}
 @media(max-width:640px){
   .brand b{max-width:26vw}.vchip{display:none}
   .main{padding:64px 10px 40px}
@@ -474,6 +490,39 @@ function printHTML(title,inner,extraCss){
   w.document.close();
 };
 
+
+// ---------- Round 25 SIGNATURE SYSTEM ----------
+// Har staff apna signature upload karta hai (Staff Master → Signature field).
+// Admin System → Signatures me decide karta hai ki kis document (report card / receipt / gate pass /
+// certificate) par kiska signature print ho. Documents live lookups se print karte hain.
+function sigMappedStaff(docKey){
+  const cfg=(DB.meta.signatures||{})[docKey]||[];
+  return cfg.map(id=>rowById(id,'staff')).filter(s=>s&&s.signature);
+}
+// Ek signature slot render karo: image ho to image + naam + designation, warna khali line + label.
+function sigSlotHTML(staff,label,withSig){
+  const has=staff&&staff.signature;
+  return '<div style="text-align:center;min-width:130px;flex:1">'+
+    (has?'<img src="'+esc(staff.signature)+'" alt="" style="height:30px;max-width:150px;object-fit:contain;display:block;margin:0 auto 2px">':'<div style="height:30px"></div>')+
+    '<div style="border-top:1px solid #333;padding-top:2px;font-size:11px"><b>'+esc(staff?staff.name:'')+'</b>'+(staff&&staff.desig?'<div style="font-size:10px;color:#334155">'+esc(staff.desig)+'</div>':'')+'</div>'+
+    (label?'<div style="font-size:10px;color:#64748b;margin-top:1px">'+esc(label)+'</div>':'')+'</div>';
+}
+// Document ke mapped signatories ka print block. extra = [{label, staff}] slots; fallbackLabel = mapping
+// khali ho to wahi purana text-line slot dikhaye (jaise 'Authorised Signatory').
+function sigBlockHTML(docKey,extra,fallbackLabel,extraAfter){
+  const mapped=sigMappedStaff(docKey).map(s=>sigSlotHTML(s,''));
+  const ex=(extra||[]).map(e=>sigSlotHTML(e.staff,e.label,true));
+  const all=ex.concat(mapped);
+  if(!mapped.length&&fallbackLabel)(Array.isArray(fallbackLabel)?fallbackLabel:[fallbackLabel]).forEach(l=>all.push(sigSlotHTML(null,l,true)));
+  (extraAfter||[]).forEach(e=>all.push(sigSlotHTML(e.staff,e.label,true)));
+  if(!all.length)return '';
+  return '<div style="display:flex;gap:18px;justify-content:'+(all.length>2?'space-between':'center')+';margin-top:24px">'+all.join('')+'</div>';
+}
+// Class teacher (classes.teacher naam) ka staff row — signature ke saath report card par aata hai
+function clsTeacherStaff(cls){
+  const c=(tbl('classes').find(x=>x.class===cls)||{}).teacher;
+  return c?tbl('staff').find(s=>s.name===c&&s.signature):null;
+}
 
 // ---------- 9-square launcher ----------
 const TILE_COLORS=['#6366f1','#0ea5e9','#10b981','#f59e0b','#ef4444','#8b5cf6','#ec4899','#14b8a6','#f97316','#3b82f6','#d946ef','#84cc16','#f43f5e','#06b6d4','#a855f7','#eab308','#22c55e','#fb7185'];
@@ -992,7 +1041,9 @@ function renderAll(){
   renderSide();renderBell();renderUser();
   $('#main').classList.toggle('shifted',$('#side').classList.contains('open'));
   renderMain();
-  if(ME.role==='admin'&&!document.getElementById('renameSchoolBtn')){
+  // Round 25: school name/logo sirf Super Admin badal sakta hai (Super Admin → Schools → ✏️ Identity).
+  // School admin ke liye ye topbar button nahi hota — School Settings me dono fields locked rehte hain.
+  if(ME.role==='super'&&!document.getElementById('renameSchoolBtn')){
     const button=document.createElement('button');button.id='renameSchoolBtn';button.className='icon-btn';
     button.textContent='✎';button.title='Change school name';button.setAttribute('aria-label','Change school name');
     document.querySelector('.brand').appendChild(button);
@@ -1022,6 +1073,7 @@ function renderMain(){
   if(!m||!canAny(m.id)){root.innerHTML='<div class="empty"><div class="e-ic">🚫</div><b>Module not available for your role</b><p class="small">Ask the Admin to grant access in Permission Matrix.</p></div>';return;}
   try{m.scr();}catch(e){root.innerHTML='<div class="empty"><div class="e-ic">⚠️</div><b>Screen error</b><p class="small">'+esc(e.message)+'</p></div>';console.error(e);}
   try{injectSubtabs(m);}catch(e){console.error(e);}
+  try{injectPrintButtons();}catch(e){console.error(e);}
   window.scrollTo(0,0);
 };
 
@@ -1034,6 +1086,29 @@ function injectSubtabs(m){
   const main=$('#main');
   const ph=main.querySelector('.page-h');
   if(ph&&ph.parentNode===main)ph.insertAdjacentHTML('afterend',bar);else main.insertAdjacentHTML('afterbegin',bar);
+};
+
+// ---------- generic print (Round 24): jis screen par report/list ho aur apna print button na ho, wahan 🖨️ inject karo ----------
+// Rule: page-header me pehle se print action ho (crudPrint / fdayPrint / fordPrint …) to poora skip — double button nahi.
+// Har card ke table ke upar ek chhota "🖨️ Print list" button judta hai → ACT.genPrint us card ke table(s) print karta hai.
+function injectPrintButtons(){
+  const main=$('#main');
+  if(main.querySelector('.page-h [data-act*="rint"]'))return;
+  $$('#main .tbl-wrap').forEach(w=>{
+    if(w.closest('.modal-ov')||w.closest('.no-print')||w.querySelector('.gp-inj'))return;
+    if(w.querySelector('tbody .empty'))return;
+    const card=w.closest('.card')||w.parentElement;
+    if(!card||card.querySelector('.gp-inj'))return;
+    const b=document.createElement('button');
+    b.type='button';b.className='btn btn-ghost btn-sm gp-inj no-print';
+    b.innerHTML='🖨️ Print list';
+    b.dataset.act='genPrint';
+    const bar=document.createElement('div');
+    bar.className='no-print';
+    bar.style.cssText='text-align:right;padding:3px 2px 0;margin-top:-4px';
+    bar.appendChild(b);
+    card.insertBefore(bar,w);
+  });
 };
 
 // ERP map / hub
@@ -1072,10 +1147,10 @@ function showLogin(){
 };
 
 const DEMO_CREDS={
-  super:{u:'superadmin',p:'SuperAdmin@2026',n:'Super Admin — saare schools ka control panel'},
-  admin:{u:'admin',p:'admin123',n:'Pura school control — fees, masters, sab modules'},
-  teacher:{u:'teacher',p:'teach123',n:'Priya Sharma — apni classes (Nursery B, 1-A) ka kaam'},
-  student:{u:'ADM1015',p:'ADM1015',n:'Aarav Pandey (6-A) — har student ka login = Admission No. / Admission No.'}
+  super:{u:'superadmin',p:'SuperAdmin@2026',n:'Super Admin — control panel for all schools'},
+  admin:{u:'admin',p:'admin123',n:'Full school control — fees, masters, all modules'},
+  teacher:{u:'teacher',p:'teach123',n:'Priya Sharma — her classes (Nursery B, 1-A)'},
+  student:{u:'ADM1015',p:'ADM1015',n:'Aarav Pandey (6-A) — every student login = Admission No.'}
 };
 function renderDemoCreds(){
   const el=$('#liDemoBody');if(!el)return;
@@ -1113,7 +1188,7 @@ async function tryLogin(){
       ERP_OTP=null;await enterApp(res.user);
     }
   }catch(e){
-    const msg=(e&&e.status===401)?(e.message+' — niche 🔑 Demo logins box me sahi ID/password hai'):(e&&e.message)||'Login failed';
+    const msg=(e&&e.status===401)?(e.message+' — see the 🔑 Demo logins box below for the correct ID/password'):(e&&e.message)||'Login failed';
     $('#liErr').textContent=msg;toast(msg,'bad');
   }
   finally{btn.disabled=false;}
@@ -1326,6 +1401,7 @@ function collectForm(root,tab,orig){
     if(f.req&&v==='')errs.push(f.l+' is required');
     if(f.u&&v!==''&&tbl(tab).some(r=>String(r[f.k])===String(v)&&(!orig||String(r.id)!==String(orig.id))))errs.push(f.l+' "'+v+'" already exists (must be unique)');
     if(f.k==='aadhaar'&&v!==''&&!/^\d{12}$/.test(v))errs.push('Aadhaar must be exactly 12 digits (0-9)');
+    if(f.k==='aadhaar'&&v!==''){const dup=tbl('students').find(x=>String(x.aadhaar||'')===String(v)&&(!orig||x.id!==orig.id))||tbl('staff').find(x=>String(x.aadhaar||'')===String(v)&&(!orig||x.id!==orig.id));if(dup)errs.push('Aadhaar '+v+' is already registered to '+(dup.name||'another record')+' ('+(dup.admNo||dup.empId||'')+') — duplicate Aadhaar is not allowed');}
     if(f.ref&&v!==''){const rr=tbl(f.ref).find(x=>String(x[T[f.ref].key]||x.id)===String(v));if(!rr)errs.push(f.l+': select from the list (type and pick an option)');};
     out[f.k]=v;
   });
@@ -1374,6 +1450,7 @@ function renderCrud(tab,opts){
   const selFs=fs.filter(f=>f.t==='sel').slice(0,3).filter(f=>{const o=typeof f.o==='function'?f.o():(f.o||[]);return o.length>0&&o.length<=8;});
   let filtHtml='';
   selFs.forEach(f=>{const o=typeof f.o==='function'?f.o():(f.o||[]);filtHtml+='<select class="mini" data-filt="'+esc(f.k)+'"><option value="">All '+esc(f.l)+'</option>'+o.map(opt=>'<option'+(st.filt[f.k]===opt?' selected':'')+'>'+esc(opt)+'</option>').join('')+'</select>';});
+  if(tab==='students'&&!selFs.some(f=>f.k==='class'))filtHtml+='<select class="mini" data-filt="class"><option value="">All classes</option>'+dy().map(c=>'<option'+(st.filt['class']===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>';
   const bulkOn=(tab==='students'&&canE);
   let ths=(bulkOn?'<th style="width:34px"><input type="checkbox" id="bulkAll" title="Select page" style="margin:0"></th>':'')+fs.map(f=>'<th class="sortable" data-sort="'+esc(f.k)+'">'+esc(f.l)+(st.sortK===f.k?(st.dir>0?' ▲':' ▼'):'')+'</th>').join('');
   ths+='<th style="text-align:right">Actions</th>';
@@ -1382,12 +1459,15 @@ function renderCrud(tab,opts){
   view.forEach((r,i)=>{
     let tds=(bulkOn?'<td><input type="checkbox" class="bulkCk" data-id="'+esc(r.id)+'" style="margin:0"></td>':'')+fs.map(f=>{
       let v;
-      if(f.k==='name'||(t.title===f.k))v=personCell(tab,r);
+      if(f.k==='name'||(t.title===f.k)){const pc=personCell(tab,r);v=((tab==='students'||tab==='staff')&&canE)?'<a data-act="crudEdit" data-id="'+esc(r.id)+'" title="Click to edit this record — changes save from the form" style="display:block;cursor:pointer;color:inherit;text-decoration:none">'+pc+'</a>':pc;}
       else v=fmtCell(tab,f,r);
-      return '<td'+(f.money?' class="num"':'')+'>'+v+'</td>';
+      // Round 25 — click-to-edit: details ka har cell click karke turant edit ho sakta hai (ID/photo ke alawa)
+      const ice=(tab==='students'||tab==='staff')&&canE&&!ICE_SKIP(f)&&f.k!==T[tab].key;
+      return '<td'+(f.money?' class="num"':'')+'>'+(ice?'<a data-act="iceEdit" data-id="'+esc(r.id)+'" data-k="'+esc(f.k)+'" title="✏️ Click to edit — '+esc(f.l)+'" style="display:block;min-width:56px;cursor:pointer;color:inherit;text-decoration:none">'+v+'</a>':v)+'</td>';
     }).join('');
     let acts='<div class="rowact">';
     if(tab==='students'||tab==='staff')acts+='<button class="act-b" title="360° view + edit" data-act="open360" data-id="'+esc(r.id)+'">👁️</button>';
+    if(tab==='feeColl'&&canX)acts+='<button class="act-b" title="Print receipt" data-act="fcPrintGo" data-rec="'+esc(r.recNo)+'">🧾</button>';
     if(canE)acts+='<button class="act-b" title="Edit" data-act="crudEdit" data-id="'+esc(r.id)+'">✏️</button>';
     if(canD)acts+='<button class="act-b del" title="Delete" data-act="crudDel" data-id="'+esc(r.id)+'">🗑️</button>';
     acts+='</div>';
@@ -1403,9 +1483,9 @@ function renderCrud(tab,opts){
     (canX?'<button class="btn btn-ghost" data-act="crudPrint">🖨️ Print</button>':'')+'</div></div>'+
     '<div class="toolbar"><input class="q" data-crq placeholder="Search… (any field)" value="'+esc(st.q)+'">'+
     filtHtml+'<span class="sp"></span><span class="muted small">'+all+' total</span></div>'+
-    (bulkOn?'<div class="card" style="margin-bottom:12px"><h3>⚡ Bulk update — selected students</h3><div class="frm" style="grid-template-columns:repeat(5,1fr)">'+
-      [['bulkCls','Class',dy()],['bulkRoute','Transport Route',()=>tbl('routes').map(r=>r.name)],['bulkStop','Bus Stop',()=>allStops()],['bulkPlan','Fee Plan',()=>tbl('feePlans').map(p=>p.name)],['bulkStatus','Status',['Active','Inactive','Left','Passed out']]].map(([id,l,o])=>{const opts=typeof o==='function'?o():o;return '<div class="f"><label>'+esc(l)+'</label><select id="'+id+'" style="width:100%"><option value="">— no change —</option>'+opts.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select></div>';}).join('')+'</div>'+
-      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn btn-pri" data-act="stuBulk" id="bulkBtn" disabled>✅ Apply to 0 selected</button><span class="small muted">Route/stop badalne par transport fee automatically update • khali field = no change</span></div></div>':'')+
+    (bulkOn?'<div class="card" style="margin-bottom:12px"><h3>⚡ Bulk update — details (class-wise)</h3><p class="small muted mb"><b>Step 1</b> — pick a class with the Class filter above (the student list then shows only that class). <b>Step 2</b> — tick the students. <b>Step 3</b> — fill any field below (an empty field = no change) and click Apply. <b>Fee Plan bulk update</b> ab Finance &amp; Fees → ⚡ Bulk Fee Update me hai (accountant ka kaam). <b>Transport route / bus stop?</b> Transport module → Routes &amp; Stops → 👥 Assign (class-wise). <b>Ek student ki details turant badalni ho</b> to us cell par click karo — inline edit box khulega, save karte hi pure ERP me sync.</p><div class="frm" style="grid-template-columns:repeat(4,1fr)">'+
+      [['bulkCls','Class',dy()],['bulkHouse','House',()=>tbl('houses').map(h=>h.name)],['bulkCat','Category',['General','OBC','SC','ST','EWS']],['bulkStatus','Status',['Active','Inactive','Left','Passed out']]].map(([id,l,o])=>{const opts=typeof o==='function'?o():o;return '<div class="f"><label>'+esc(l)+'</label><select id="'+id+'" style="width:100%"><option value="">— no change —</option>'+opts.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select></div>';}).join('')+'</div>'+
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn btn-pri" data-act="stuBulk" id="bulkBtn" disabled>✅ Apply to 0 selected</button><span class="small muted">Ticked students only • an empty field = no change • transport: assign in the Transport module</span></div></div>':'')+
     '<div class="tbl-wrap"><table class="tbl"><thead><tr>'+ths+'</tr></thead><tbody>'+trs+'</tbody></table></div>'+pg;
   const q=$('[data-crq]');
   q.addEventListener('input',()=>{st.q=q.value;st.page=1;const pos=caret(q);renderCrud(tab,opts);const nq=$('[data-crq]');nq.focus();try{nq.setSelectionRange(pos,pos);}catch(_){}});
@@ -1440,7 +1520,7 @@ function erpPickFile(inp){
   const isImg=/^image\/(png|jpe?g)$/.test(f.type),isPdf=f.type==='application/pdf';
   if(photoOnly&&!isImg)return toast('Only JPG/PNG photos are allowed (you provided '+f.type+')','bad');
   if(!photoOnly&&!(isImg||isPdf))return toast('Only PDF / JPG / PNG files allowed (you provided '+f.type+')','bad');
-  if(f.size>maxKB*1024)return toast('File '+Math.round(f.size/1024)+' KB hai — max '+maxKB+' KB allowed hai','bad');
+  if(f.size>maxKB*1024)return toast('File is '+Math.round(f.size/1024)+' KB — the maximum allowed is '+maxKB+' KB','bad');
   const r=new FileReader();
   r.onload=()=>{const hid=document.querySelector('[name="'+key+'"]');if(hid)hid.value=r.result;
     const pv=document.querySelector('[data-fileprev="'+key+'"]');
@@ -1500,6 +1580,38 @@ ACT.crudEdit=el=>{
   openModal({title:'✏️ Edit — '+T[tab].name,wide:true,body:formHtml(tab,r),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="crudSaveEdit" data-id="'+esc(r.id)+'">Save changes</button>'});
 };
 
+// Round 25 — inline click-to-edit (students/staff): ek field ka chhota editor, save par turant sync
+const ICE_SKIP=f=>f.t==='photo'||f.t==='file'||f.auto;
+
+ACT.iceEdit=el=>{
+  const tab=_crTab;
+  if(!can(tab,'e'))return toast('Permission denied — Edit not granted','bad');
+  const r=rowById(el.dataset.id,tab);if(!r)return;
+  const f=effFields(tab).find(x=>x.k===el.dataset.k);
+  if(!f||ICE_SKIP(f)||f.k===T[tab].key)return toast('Use the full ✏️ Edit form for this field','warn');
+  openModal({title:'✏️ '+esc(f.l)+' — '+esc(r.name||r.title||r[T[tab].key]||''),
+    body:fieldHtml(tab,Object.assign({},f,{w2:0}),r[f.k])+
+      '<p class="small muted mt8">Save karte hi ye change pure ERP me sync ho jayega — fees, attendance, transport, reports har module live read karta hai.</p>',
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="iceSave" data-id="'+esc(r.id)+'" data-k="'+esc(f.k)+'">✅ Save</button>'});
+};
+
+ACT.iceSave=el=>{
+  const tab=_crTab;
+  if(!can(tab,'e'))return toast('Permission denied','bad');
+  const r=rowById(el.dataset.id,tab);if(!r)return;
+  const f=effFields(tab).find(x=>x.k===el.dataset.k);if(!f)return;
+  const res=collectForm(el.closest('.modal-ov'),tab,r);
+  if(res.errs.length)return toast(res.errs[0],'bad');
+  const merged=Object.assign({},r,res.row);
+  const rollErr=stuRollCheck(tab,merged,r);if(rollErr)return toast(rollErr,'bad');
+  const before=JSON.parse(JSON.stringify(r));
+  undoPush('Edit '+T[tab].name,{type:'edit',tab:tab,id:r.id,before:before});
+  Object.assign(r,res.row);
+  audit('EDIT',tab,r.id||r[T[tab].key],'inline edit: '+f.l);
+  const synced=syncAfterEdit(tab,r,before);
+  save();closeModal();toast('Saved ✓'+(synced?' • sync: '+synced.total+' linked rows updated':''),'ok');rerender();
+};
+
 ACT.crudSaveEdit=el=>{
   const tab=_crTab;
   if(!can(tab,'e'))return toast('Permission denied','bad');
@@ -1507,10 +1619,12 @@ ACT.crudSaveEdit=el=>{
   const res=collectForm(el.closest('.modal-ov'),tab,r);
   if(res.errs.length)return toast(res.errs[0],'bad');
   const rollErr=stuRollCheck(tab,Object.assign({},r,res.row),r);if(rollErr)return toast(rollErr,'bad');
-  undoPush('Edit '+T[tab].name,{type:'edit',tab:tab,id:r.id,before:JSON.parse(JSON.stringify(r))});
+  const before=JSON.parse(JSON.stringify(r));
+  undoPush('Edit '+T[tab].name,{type:'edit',tab:tab,id:r.id,before:before});
   Object.assign(r,res.row);
   audit('EDIT',tab,r.id||r[T[tab].key],'record updated');
-  save();closeModal();toast('Updated ✓','ok');rerender();
+  const synced=syncAfterEdit(tab,r,before);
+  save();closeModal();toast('Updated ✓'+(synced?' • sync: '+synced.total+' linked rows':''),'ok');rerender();
 };
 
 ACT.crudDel=el=>{
@@ -1521,6 +1635,7 @@ ACT.crudDel=el=>{
     const removed=delRow(tab,r.id);
     audit('DELETE',tab,r.id,String(r.name||r.title||''));
     undoPush('Delete '+T[tab].name,{type:'del',tab:tab,id:r.id,row:removed});
+    syncAfterDelete(tab,r[T[tab].key]!==undefined?r[T[tab].key]:(r.name||r.title||''),String(r.name||r.title||''));
     save();toast('Deleted — undo available','warn');rerender();
   },true);
 };
@@ -1592,6 +1707,7 @@ function importCandidate(tab,text){
    if(['num','money'].includes(f.t)&&(!Number.isFinite(v)||(f.t==='money'&&v<0)))errors.push('Row '+(index+2)+': invalid '+f.l);
    if(f.t==='date'&&(!/^\d{4}-\d{2}-\d{2}$/.test(v)||isNaN(new Date(v).getTime())))errors.push('Row '+(index+2)+': '+f.l+' must be YYYY-MM-DD');
    if(f.t==='email'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))errors.push('Row '+(index+2)+': invalid email');
+   if(f.k==='aadhaar'&&v!==''){const dup=candidate.find(r=>r!==existing&&String(r.aadhaar||'')===String(v))||tbl(tab==='students'?'staff':'students').find(r=>String(r.aadhaar||'')===String(v));if(dup)errors.push('Row '+(index+2)+': Aadhaar already registered to '+(dup.name||'another record')+' — duplicates are not allowed');}
    if(f.u&&candidate.some(r=>r!==existing&&String(r[f.k]??'').toLowerCase()===String(v).toLowerCase()))errors.push('Row '+(index+2)+': duplicate '+f.l);
   }
   if(!record.id)record.id=T[tab].key==='id'?uid(tab.slice(0,3)):(record[T[tab].key]||uid(tab.slice(0,3)));
@@ -1610,6 +1726,30 @@ ACT.crudPrint=()=>{
   const html='<h2>'+esc(T[tab].name)+' — '+esc(DB.meta.school.name)+'</h2><p class="c small">Session '+esc(SESS())+' • '+rows.length+' records • printed '+fmtDate(today())+'</p>'+
    '<table><thead><tr>'+fs.map(f=>'<th>'+esc(f.l)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+fs.map(f=>{let v=r[f.k];if(f.pv)v=pvVal(tab,f.k,v,r);return '<td>'+esc(v==null?'':v)+'</td>';}).join('')+'</tr>').join('')+'</tbody></table>';
   printHTML(T[tab].name,html);
+};
+
+// Round 24 — generic list/report print: current screen ke visible table(s) school header ke saath print karo.
+// injectPrintButtons() har report/list screen par 🖨️ lagata hai (CRUD screens ka apna data-perfect crudPrint hai).
+ACT.genPrint=el=>{
+  const card=el.closest('.card');
+  const scope=(card&&card.querySelector('.tbl'))?card:$('#main');
+  const h1=$('#main .page-h h1'),h3=scope.querySelector('h3,.card-t');
+  const ttl=((h3&&h3.textContent.trim())||(h1?h1.textContent.replace(/^[^\w\u0900-\u097F]+\s*/,''):'Report')).trim();
+  const tbls=$$('.tbl',scope).filter(t=>t.querySelector('tbody tr')&&!t.querySelector('tbody .empty'));
+  if(!tbls.length)return toast('Nothing to print on this screen','bad');
+  const one=t=>{
+    const c=t.cloneNode(true);
+    $$('.no-print,button,input,.act-b,[data-act],[data-nav]',c).forEach(x=>x.remove());
+    const ths=$$('thead th',c);const lastTh=ths[ths.length-1];
+    if(lastTh&&/^(action|actions|)\s*$/i.test(lastTh.textContent||'')){
+      $$('tr',c).forEach(tr=>{if(tr.children.length===ths.length&&tr.querySelector('th,td'))tr.deleteCell(-1);});
+      lastTh.remove();
+    }
+    return c.outerHTML;
+  };
+  printHTML(ttl,'<div class="c">'+schoolHeaderHTML()+'</div><hr><h2>'+esc(ttl)+' — '+esc(DB.meta.school.name)+'</h2><p class="c small" style="color:#64748b">Session '+esc(SESS())+' • printed '+fmtDate(today())+(ME?' • '+esc(ME.name||''):'')+'</p>'+tbls.map(one).join('<hr style="margin:12px 0">'),
+  '@page{margin:10mm} button,input,.act-b,.rowact,.no-print{display:none!important} table{width:100%;border-collapse:collapse} td,th{border:1px solid #cbd5e1;padding:5px 7px;font-size:11.5px;text-align:left;vertical-align:top} th{background:#f1f5f9} .kpi-grid,.chipbar,.frm,.pager,.toolbar{display:none!important}');
+  audit('PRINT',CUR.mod||'','',(ttl||'report')+' — generic list print');
 };
 
 ACT.openRef=(el,d)=>{
@@ -1637,6 +1777,87 @@ const dy=()=>{const mc=myTeachCls();const all=DB.tables.classes.map(c=>c.class);
 
 // ---------- shared form option helpers (staff list) ----------
 const optStaff=()=>tbl('staff').map(s=>s.name);
+/* core/50_sync.js — Round 25 GLOBAL CHANGE-SYNC ENGINE (single source of truth broadcast).
+   Jab koi MASTER record badalta hai (rename / delete), to har us row ko turant update karta hai
+   jo purane naam ko text ke roop me store karti hai (students.route, routes.vehicle, staff.dept ...).
+   Result: Routes/Classes/Vehicles/Departments/Houses/Fee Plans — kuch bhi change karo, PURE ERP ke
+   har module me wahi change dikhega (koi purana naam kahin nahi bachta). Transaction tables jaise
+   fee receipts apni historical accuracy rakhte hain (posted receipt kabhi nahi badalta). */
+
+// Master table -> uska naam wala key field -> dependent [tableName, fieldName] pairs.
+// Dependent fields har module me wo plain-text copies hain jo live lookups ke saath read hoti hain.
+const SYNC_RULES={
+  classes:{key:'class',deps:[['students','class'],['feePlans','class'],['subjects','class'],['stuExit','class']]},
+  routes:{key:'name',deps:[['students','route']]},
+  vehicles:{key:'no',deps:[['routes','vehicle'],['gps','vehicle']]},
+  houses:{key:'name',deps:[['students','house']]},
+  depts:{key:'name',deps:[['staff','dept'],['desig','dept']]},
+  desig:{key:'name',deps:[['staff','desig']]},
+  feePlans:{key:'name',deps:[['students','feesPlan']]},
+};
+
+// Ek master field ke old->new change ko har dependent table me failao. Returns {table:count}
+function syncPropagate(tab,keyK,oldV,newV){
+  const rule=SYNC_RULES[tab];
+  if(!rule||rule.key!==keyK||oldV==null||oldV===''||String(oldV)===String(newV||''))return null;
+  const done={};let total=0;
+  rule.deps.forEach(([t,f])=>{
+    let n=0;
+    tbl(t).forEach(r=>{if(String(r[f]||'')===String(oldV)){r[f]=newV;n++;}});
+    if(n){done[t+'.'+f]=n;total+=n;}
+  });
+  return total?{total:total,detail:done}:null;
+}
+
+// Master row delete: non-required references clear kar do (route/house/dept/desig/vehicle/plan),
+// class chhod do (students ko reassign karna padega — warning toast me dikhta hai).
+const SYNC_CLEAR_OK={routes:1,vehicles:1,houses:1,depts:1,desig:1,feePlans:1};
+function syncClearRefs(tab,keyV){
+  const rule=SYNC_RULES[tab];
+  if(!rule||keyV==null||keyV===''||!SYNC_CLEAR_OK[tab])return null;
+  let n=0;const parts=[];
+  rule.deps.forEach(([t,f])=>{
+    let c=0;tbl(t).forEach(r=>{if(String(r[f]||'')===String(keyV)){r[f]='';c++;}});
+    if(c){parts.push(t+'.'+f+' ×'+c);n+=c;}
+  });
+  return n?{total:n,detail:parts.join(', ')}:null;
+}
+
+// Renamed classes ke liye warning count (class clear NAHI hota — admin ko pata chale kitne students reassign honge)
+function syncClassOrphans(oldV){
+  if(oldV==null||oldV==='')return 0;
+  return tbl('students').filter(s=>String(s.class||'')===String(oldV)).length;
+}
+
+// CRUD ke save/delete points se call hota hai — audit + toast + save queue user ke kaam me disturb kiye bina
+function syncAfterEdit(tab,row,before){
+  const rule=SYNC_RULES[tab];
+  if(!rule||!before)return;
+  const k=rule.key;
+  if(before[k]!=null&&row[k]!=null&&String(before[k])!==String(row[k])){
+    const res=syncPropagate(tab,k,before[k],row[k]);
+    if(res){
+      audit('SYNC',tab,String(row[k]),'master rename: '+before[k]+' → '+row[k]+' — '+res.total+' linked rows updated ('+Object.keys(res.detail).join(', ')+')');
+      setTimeout(()=>toast('🔄 Synced everywhere: '+res.total+' linked record'+(res.total>1?'s':'')+' updated ('+esc(before[k])+' → '+esc(row[k])+')','ok'),350);
+      return res;
+    }
+  }
+  return null;
+}
+
+function syncAfterDelete(tab,keyV,name){
+  const rule=SYNC_RULES[tab];
+  if(!rule)return;
+  const res=syncClearRefs(tab,keyV);
+  if(tab==='classes'){
+    const n=syncClassOrphans(keyV);
+    if(n)setTimeout(()=>toast('⚠ '+n+' student'+(n>1?'s':'')+' still in class "'+esc(keyV||'')+'" — assign them to a new class in Students Master','warn'),400);
+  }
+  if(res){
+    audit('SYNC',tab,String(keyV||''),'master deleted ('+(name||'')+'): '+res.total+' references cleared ('+res.detail+')');
+    setTimeout(()=>toast('🔄 Synced everywhere: '+res.total+' reference'+(res.total>1?'s':'')+' cleared ('+esc(res.detail)+')','ok'),350);
+  }
+}
 /* core/60_registry.js — auto-split from School-ERP monolith (Round 13). Edit only inside this file. */
  // id -> {id,name,icon,color,grp,fields,key,titleField,ses}
 function defT(id,name,fields,opts){
@@ -1715,6 +1936,14 @@ fordPrint:['foReport'],
 trsCsv:['trStudents'],
 trsPrint:['trStudents'],
 
+bfApply:['bulkFee'],
+schIdent:['schoolsAdmin'],
+schIdentDo:['schoolsAdmin'],
+sigDel:['sigSet'],
+sigMapSave:['sigSet'],
+sigUp:['sigSet'],
+sigUpSave:['sigSet'],
+
 adPrint:['onlineRes'],
 attAllP:['attRep'],
 attAllPStaff:['attRep'],
@@ -1756,6 +1985,7 @@ fcSave:['feeday'],
 fdayExport:['feeday'],
 fdayPrint:['feeday'],
 gpAdd:['gatePass'],
+gpPrint:['gatePass'],
 gpRet:['gatePass'],
 hpcPrint:['hpc'],
 hsAssign:['houses'],
@@ -1788,6 +2018,12 @@ infStockInSave:['infirmary'],
 landOpen:['alDash'],
 leadMove:['leadsDash'],
 leaveSet:['qrRep'],
+lfApply:['fine'],
+lfApplyAll:['fine'],
+lfExempt:['fine'],
+lfRemove:['fine'],
+lfRules:['fine'],
+lfToggle:['fine'],
 liDo:['resv'],
 liReGo:['libDash'],
 liReUI:['resv'],
@@ -1818,6 +2054,8 @@ rcbGo:['rcCBSE'],
 rcbPrint:['rcCBSE'],
 rtAssign:['trDash'],
 rtAssignSave:['trDash'],
+rtBulk:['trDash'],
+tbSave:['trDash'],
 rtMaster:['trDash'],
 rtSave:['trDash'],
 schCreate:['schoolsAdmin'],
@@ -1890,15 +2128,15 @@ wRecharge:['rechargeReq'],
 wRechargeDo:['rechargeReq'],
 wStmt:['rechargeReq'],
 };
-const ACT_PUBLIC=new Set(['crPage','crudPrint','impParse','open360','openRef']);
-const ACT_SELF=new Set(['crudAdd','crudDel','crudDup','crudEdit','crudExport','crudImport','crudSaveEdit','crudSaveNew','crudTemplate','gtIssue','impCommit','lessonRev','navBack']);
+const ACT_PUBLIC=new Set(['crPage','crudPrint','genPrint','impParse','open360','openRef']);
+const ACT_SELF=new Set(['crudAdd','crudDel','crudDup','crudEdit','crudExport','crudImport','crudSaveEdit','crudSaveNew','crudTemplate','gtIssue','iceEdit','iceSave','impCommit','lessonRev','navBack']);
 /* core/80_migrate.js — schema migrations (Round 13).
    Runs after every load and after every restore (called from refreshFromServer in core/10_db.js).
    Rules: never delete user data; every step is idempotent (works on an already-migrated database);
    to change the schema in a later release ADD a new step at the end and raise SCHEMA_VER — never edit an old step.
    New sample rows belong in tools/seed_patch.py, not here. */
 
-const SCHEMA_VER=8;
+const SCHEMA_VER=10;
 
 // Security defaults per role (used when a role is missing from DB.security or a key was added later).
 const SEC_DEFAULTS={
@@ -1986,6 +2224,23 @@ function migrate(){
     tbl('vehicles').forEach((v,ix)=>{if(!v.busNo){v.busNo=bnos[ix%3];changed=true;}});
     if(!tbl('desig').some(d=>d.name==='Driver')){tbl('desig').push({id:uid('dg'),name:'Driver',level:'Junior',dept:'Transport'});changed=true;}
     if(!tbl('depts').some(d=>d.name==='Transport')){tbl('depts').push({id:uid('dp'),name:'Transport',head:'',staffCount:0});changed=true;}
+  }
+  // ---- v9: optional late fine — fineOn toggle (school ON/OFF kar sakta hai), dedicated 'Late Fine' fee head,
+  //      aur per-student exemption registry (fineExempt) — Late Fine screen se manage hota hai ----
+  if(from<9){
+    if(!DB.meta.feeRules||typeof DB.meta.feeRules!=='object')DB.meta.feeRules={};
+    ensure(DB.meta.feeRules,'fineOn',1); // default ON — purane behaviour same rehta hai; OFF par koi naya late fine nahi lagega
+    ensure(DB.meta,'fineExempt',{});
+    if(!tbl('feeHeads').some(h=>h.name==='Late Fine')){tbl('feeHeads').push({id:uid('fh'),name:'Late Fine',freq:'On-demand'});changed=true;}
+  }
+  // ---- v10: Round 25 — staff signature field + document signature mapping (report card / receipt /
+  //      gate pass / certificate par kiska signature print hoga — System → Signatures me manage hota hai).
+  //      Default mapping: 'Principal' designation wala pehla staff (jab tak admin mapping na badle).
+  if(from<10){
+    tbl('staff').forEach(s=>{ensure(s,'signature','');});
+    const principal=tbl('staff').find(s=>String(s.desig||'').toLowerCase()==='principal');
+    ensure(DB.meta,'signatures',{reportCard:principal?[principal.id]:[],feeReceipt:principal?[principal.id]:[],gatePass:[],tc:principal?[principal.id]:[]});
+    ['reportCard','feeReceipt','gatePass','tc'].forEach(k=>{ensure(DB.meta.signatures,k,principal?[principal.id]:[]);});
   }
 if(DB.meta._schemaVer!==SCHEMA_VER){DB.meta._schemaVer=SCHEMA_VER;changed=true;}
   return changed;
@@ -2538,7 +2793,7 @@ C('holidays','Holidays','🎆','Attendance','holidays');
 
 // ================= ATTENDANCE (Round 14 — calendar-synced, daily P-A-L-H) =================
 // Calendar sync: holidays table + weekly-off config (DB.meta.school.weekOff) → har attendance date par
-// dayStatus() decide karta hai. Holiday/week-off par chips lock ho jate hain aur save par sab auto Hol/W mark hote hain.
+// dayStatus() decide karta hai. Holiday/week-off par chips lock ho jate hain aur everyone is auto-marked Hol/W on save.
 function weekOffDays(){if(!Array.isArray(DB.meta.school.weekOff)||!DB.meta.school.weekOff.length)DB.meta.school.weekOff=[0];return DB.meta.school.weekOff;}
 function dayStatus(date){
   const h=tbl('holidays').find(x=>String(x.date)===String(date));
@@ -2576,7 +2831,7 @@ function attClsOptions(){
 function attDayBanner(date,who){
   const ds=dayStatus(date);
   if(ds.st==='hol')return '<div class="att-banner hol">🎉 <b>HOLIDAY — '+esc(ds.name)+'</b> • on save every '+who+' is auto-marked <span class="att-c Hol">Hol</span> (chips locked)</div>';
-  if(ds.st==='woff')return '<div class="att-banner woff">🛌 <b>WEEKLY OFF — '+esc(ds.name)+'</b> • save par sab '+who+' auto <span class="att-c W">W</span> mark honge</div>';
+  if(ds.st==='woff')return '<div class="att-banner woff">🛌 <b>WEEKLY OFF — '+esc(ds.name)+'</b> • all '+who+' will be auto-marked <span class="att-c W">W</span> on save</div>';
   return '<div class="att-banner work">✔ <b>Working day</b> — P · A · L · H chips against every student; click to set status</div>';
 }
 function attWeekOffChips(){
@@ -2624,7 +2879,7 @@ function scrAttStud(){
   const clsSel=ME.role==='student'
     ?'<span class="badge b-pri">'+esc(ATT.cls||'My class')+'</span>'
     :'<select class="mini" id="attCls">'+scoped.map(c=>'<option'+(ATT.cls===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>';
-  $('#main').innerHTML='<div class="page-h"><div><h1>🙋 Student Attendance</h1><div class="sub">Date chuno → har student ke saamne P-A-L-H chips • Holiday/Weekly-off calendar se sync (auto Hol/W) • Monthly register + reports</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('attStud','e')?'<button class="btn btn-ghost" data-act="attAllP">✔ All Present</button><button class="btn btn-pri" data-act="attSaveStud">💾 Save attendance</button>':'<span class="badge b-mut">View only — no edit access</span>')+'</div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🙋 Student Attendance</h1><div class="sub">Pick a date → P-A-L-H chips for every student • synced with the Holiday/Weekly-off calendar (auto Hol/W) • Monthly register + reports</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('attStud','e')?'<button class="btn btn-ghost" data-act="attAllP">✔ All Present</button><button class="btn btn-pri" data-act="attSaveStud">💾 Save attendance</button>':'<span class="badge b-mut">View only — no edit access</span>')+'</div></div>'+
   '<div class="toolbar">'+
   '<button class="chip'+(ATT.mode==='day'?' on':'')+'" data-attmode="day">✏️ Mark (Daily)</button>'+
   '<button class="chip'+(ATT.mode==='reg'?' on':'')+'" data-attmode="reg">📅 Monthly Register</button>'+
@@ -2699,7 +2954,7 @@ function renderAttStudGrid(){
 ACT.attAllP=()=>{
   if(!can('attStud','e'))return toast('Permission denied','bad');
   if(ATT.mode==='day'){
-    if(dayStatus(ATT.date).st!=='work')return toast('Aaj holiday/week-off hai — save par auto mark hoga','warn');
+    if(dayStatus(ATT.date).st!=='work')return toast('Today is a holiday / weekly-off — attendance will be auto-marked on save','warn');
     $$('#attGrid .att-chips').forEach(w=>{w.dataset.val='P';$$('.att-pick',w).forEach(x=>x.classList.toggle('on',x.dataset.st==='P'));});
   }else{
     $$('#attGrid .att-c[data-att]').forEach(c=>{const d=c.dataset.att.split('|')[1];if(dayStatus(d).st!=='work')return;c.className='att-c P';c.textContent='P';});
@@ -2846,7 +3101,7 @@ function renderSatGrid(){
 ACT.attAllPStaff=()=>{
   if(!can('attStaff','e'))return toast('Permission denied','bad');
   if(ATT.smode==='day'){
-    if(dayStatus(ATT.sdate).st!=='work')return toast('Aaj holiday/week-off hai — save par auto mark hoga','warn');
+    if(dayStatus(ATT.sdate).st!=='work')return toast('Today is a holiday / weekly-off — attendance will be auto-marked on save','warn');
     $$('#satGrid .att-chips').forEach(w=>{w.dataset.val='P';$$('.att-pick',w).forEach(x=>x.classList.toggle('on',x.dataset.st==='P'));});
   }else{
     $$('#satGrid .att-c[data-sat]').forEach(c=>{const d=c.dataset.sat.split('|')[1];if(dayStatus(d).st!=='work')return;c.className='att-c P';c.textContent='P';});
@@ -2931,7 +3186,7 @@ function scrAttRep(){
   '<button class="chip'+(ATTREP.mode==='month'?' on':'')+'" data-repmode="month">Month</button>'+
   '<button class="chip'+(ATTREP.mode==='range'?' on':'')+'" data-repmode="range">Custom Range</button>'+
   (ATTREP.mode==='month'?'<input class="mini" type="month" id="arM" value="'+esc(ATTREP.m)+'">':'<input class="mini" type="date" id="arF" value="'+esc(ATTREP.from)+'" max="'+today()+'"><input class="mini" type="date" id="arT" value="'+esc(ATTREP.to)+'" max="'+today()+'">')+
-  (isStaff?'':'<select class="mini" id="arCls"><option value="">Sab classes'+(ME.role==='teacher'?' (apni classes)':'')+'</option>'+classes.map(c=>'<option'+(ATTREP.cls===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>')+
+  (isStaff?'':'<select class="mini" id="arCls"><option value="">All classes'+(ME.role==='teacher'?' (my classes)':'')+'</option>'+classes.map(c=>'<option'+(ATTREP.cls===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>')+
   '</div><div id="arOut"></div>';
   $$('[data-repwho]').forEach(b=>b.addEventListener('click',()=>{ATTREP.who=b.dataset.repwho;scrAttRep();}));
   $$('[data-repmode]').forEach(b=>b.addEventListener('click',()=>{ATTREP.mode=b.dataset.repmode;scrAttRep();}));
@@ -3111,7 +3366,7 @@ function posPay(mode){
   const total=ids.reduce((a,id)=>{const m=rowById(id,'menu');return a+m.price*cart[id];},0);
   if(mode==='Wallet'){
     const bal=walletBal(mem);
-    if(bal<total)return toast('Wallet balance kam hai ('+fmtMoney(bal)+') — recharge the wallet','bad');
+    if(bal<total)return toast('Insufficient wallet balance ('+fmtMoney(bal)+') — recharge the wallet','bad');
   }
   const itemsTxt=ids.map(id=>{const m=rowById(id,'menu');return m.item+'×'+cart[id];}).join(', ');
   const row={id:uid('pos'),ses:SESS(),date:today(),memberType:t,member:mem,memberName:memName||'',items:itemsTxt,amount:total,mode:mode};
@@ -3150,7 +3405,7 @@ ACT.wRecharge=el=>{
 };
 
 ACT.wRechargeDo=el=>{
-  if(!can('wallet','a'))return toast('Permission denied — Recharge access admin ke paas hai','bad');
+  if(!can('wallet','a'))return toast('Permission denied — Recharge is available to Admin only','bad');
   const amt=Number($('#wAmt').value);if(!amt||amt<=0)return toast('Enter amount','bad');
   const bal=walletBal(el.dataset.id);
   const row={id:uid('wt'),ses:SESS(),memberType:el.dataset.t,member:el.dataset.id,memberName:el.dataset.name,date:today(),type:'Recharge',amount:amt,ref:$('#wRef').value,balanceAfter:bal+amt};
@@ -3259,7 +3514,7 @@ function certBody(tplId,stuId,extra){
 function renderCtPrev(){
   const el=$('#ctPrev');if(!el)return;
   const c=certBody($('#ctTpl').value,$('#ctStu').value,$('#ctExtra')?$('#ctExtra').value:'');
-  el.innerHTML='<div class="prt-doc"><h2>'+esc(c.sc.name)+'</h2><p class="c muted small">'+esc(c.sc.addr)+' • '+esc(c.sc.phone)+'</p><hr class="hr"><h2>'+esc(c.t.name||'Certificate')+'</h2><p style="line-height:2">'+esc(c.body)+'</p><div class="prt-sign"><div>Date: '+fmtDate(today())+'</div><div>Principal</div></div></div>'+
+  el.innerHTML='<div class="prt-doc"><h2>'+esc(c.sc.name)+'</h2><p class="c muted small">'+esc(c.sc.addr)+' • '+esc(c.sc.phone)+'</p><hr class="hr"><h2>'+esc(c.t.name||'Certificate')+'</h2><p style="line-height:2">'+esc(c.body)+'</p>'+sigBlockHTML('tc',[{label:'Date: '+fmtDate(today()),staff:null}],'Principal')+'</div>'+
   '<div style="text-align:center;margin-top:12px"><button class="btn btn-pri" data-act="ctPrint">🖨️ Print & log it</button></div>';
 };
 
@@ -3471,7 +3726,7 @@ function dashAdmin(greet,s){
   $('#main').innerHTML=
   '<div class="page-h"><div><h1>'+greet+', '+esc(s.name.split(' ')[0])+' 👋</h1><div class="sub">Everything at a glance — '+DAYS[new Date().getDay()]+', '+fmtDate(today())+' • Session '+esc(SESS())+'</div></div><div class="no-print" style="display:flex;gap:8px"><button class="btn btn-ghost" data-nav="hub">🗂️ All Modules</button><button class="btn btn-pri" data-nav="collect">💳 Collect Fees</button></div></div>'+
   '<div class="kpi-grid">'+kpis.map(k=>'<div class="kpi"><div class="kpi-ic" style="background:'+k[1]+'">'+k[0]+'</div><div><div class="kpi-v">'+k[2]+'</div><div class="kpi-l">'+k[3]+'</div></div></div>').join('')+'</div>'+
-  '<div class="g3 mt16"><div class="card" style="grid-column:span 2"><div class="card-h"><b>🗂️ Ecosystem Hub — quick access</b><span class="muted small">'+MODS.length+' modules • data ek hi jagah</span></div><div class="tiles">'+tiles+'</div></div>'+
+  '<div class="g3 mt16"><div class="card" style="grid-column:span 2"><div class="card-h"><b>🗂️ Ecosystem Hub — quick access</b><span class="muted small">'+MODS.length+' modules • one single source of data</span></div><div class="tiles">'+tiles+'</div></div>'+
   '<div class="card"><div class="card-h"><b>🔔 Alerts</b><span class="badge b-bad">'+alerts.length+'</span></div>'+(alerts.length?alerts.slice(0,6).map(a=>'<div class="feed-item"><div class="feed-ic" style="background:#fee2e2">'+a[0]+'</div><div><b class="small">'+esc(a[1])+'</b></div></div>').join(''):'<div class="empty">✅ Everything looks healthy</div>')+'</div></div>'+
   '<div class="g2 mt16"><div class="card"><div class="card-h"><b>⚡ Live Activity</b><span class="muted small">every change is audited</span></div><div class="feed">'+feedItems(9)+'</div></div>'+
   '<div class="card"><div class="card-h"><b>📢 Notice Board</b><span class="small" data-nav="notices" style="color:var(--pri);cursor:pointer">view all →</span></div>'+noticeFeed(4)+'</div></div>';
@@ -3784,7 +4039,7 @@ ACT.rcPrint=el=>{
   '<table><tr><th>Total</th><td><b>'+x.tot+' / '+x.max+'</b></td><th>Percentage</th><td><b>'+x.pct+'%</b></td><th>Grade</th><td><b>'+x.grade+'</b></td></tr>'+
   '<tr><th>CGPA (10-point)</th><td><b>'+x.cgpa+'</b></td><th>Rank in class</th><td><b>#'+x.rank+' of '+all.length+'</b></td><th>Attendance</th><td><b>'+(att===null?'—':att+'%')+'</b></td></tr></table>'+
   '<p class="small muted">Grading as per the school grading scheme. AB (absent) / ML (medical leave) papers count as 0 for the total but are included in the percentage. Result: <b>'+(x.pct>=33?'PASS ✓':'NEEDS IMPROVEMENT')+'</b></p>'+
-  '<div class="prt-sign"><div>Class Teacher</div><div>Principal: '+esc(DB.meta.school.principal||'')+'</div><div>Parent</div></div></div>');
+  sigBlockHTML('reportCard',[{label:'Class Teacher',staff:clsTeacherStaff(cls)},{label:'Parent',staff:null}],'Principal: '+esc(DB.meta.school.principal||''))+'</div>');
 };
 
 ACT.rcExport=()=>{
@@ -3799,7 +4054,7 @@ ACT.rcExport=()=>{
 };
 
 function scrAdmit(){
-  $('#main').innerHTML='<div class="page-h"><div><h1>🎫 Admit Cards</h1><div class="sub">Exam schedule se subject-wise dates ke saath printable admit cards</div></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🎫 Admit Cards</h1><div class="sub">Printable admit cards with subject-wise dates, straight from the exam schedule</div></div></div>'+
   '<div class="toolbar"><select class="mini" id="adExam">'+tbl('exams').map(e=>'<option>'+esc(e.name)+'</option>').join('')+'</select><select class="mini" id="adCls">'+dy().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select><span class="sp"></span><button class="btn btn-pri" data-act="adPrint">🖨️ Print all admit cards</button></div><div id="adPrev"></div>';
   $('#adExam').addEventListener('change',renderAd);$('#adCls').addEventListener('change',renderAd);renderAd();
 };
@@ -3967,6 +4222,14 @@ function rcbHTML(d){
   const att=tbl('att').filter(inSession).filter(a=>String(a.admNo)===String(s.admNo));
   const present=att.filter(a=>a.st==='P').length;
   const sess=SESS().replace('-','–');
+  // Round 25 — signature print: Prepared by = class teacher (auto), Checked by / Principal = System → Signatures mapping
+  const sigs=sigMappedStaff('reportCard');
+  const ctSig=clsTeacherStaff(s.class);
+  const sigRow='<div style="display:flex;gap:18px;justify-content:space-between;margin-top:14px;font-size:11px">'+
+    sigSlotHTML(ctSig,'Prepared by (Class Teacher)')+
+    sigSlotHTML(sigs[0],'Checked by (HM)')+
+    sigSlotHTML(sigs[1],'Principal')+'</div>'+
+    '<p style="font-size:11px;margin-top:6px">Date : '+today()+'</p>';
   return '<div style="font-family:Segoe UI,system-ui,sans-serif;color:#111">'+
   '<div class="c">'+schoolHeaderHTML()+'</div>'+
   '<h2 style="text-align:center;letter-spacing:4px;margin:10px 0 2px">PROGRESS CARD</h2>'+
@@ -3987,9 +4250,7 @@ function rcbHTML(d){
   '<td colspan="4" style="border:1px solid #333;padding:3px 5px;text-align:center;font-weight:800;font-size:11px">'+Math.round(sum*10)/10+' / '+agg+'</td></tr></tbody></table>'+
   (RC.rem?'<p style="font-size:11px"><b>Teacher\'s Remarks:</b> '+esc(RC.rem)+'</p>':'')+
   (RC.prom?'<p style="text-align:center;font-weight:800;font-size:13px;margin:10px 0">'+esc(RC.prom)+'</p>':'')+
-  '<table style="width:100%;font-size:11px;margin-top:14px"><tr><td>Prepared by</td><td style="text-align:center">Checked by</td><td style="text-align:right">Examination Incharge</td></tr>'+
-  '<tr><td style="height:34px"></td><td></td><td></td></tr>'+
-  '<tr><td>Date : '+today()+'</td><td style="text-align:center">HM</td><td style="text-align:right">PRINCIPAL</td></tr></table>'+
+  sigRow+
   '</div>';
 }
 /* modules/finance_and_fees.js — Round 13 modular source. EK SIDEBAR GROUP = EK FILE: is group ke tables (defT) YAHIN hain,
@@ -4019,6 +4280,50 @@ M('collect','Collect Fees','💳','Finance & Fees',()=>scrFeesCollect());
 C('feeColl','Fee Collections Ledger','🧾','Finance & Fees','feeColl');
 
 M('due','Fee Due Tracker','⏰','Finance & Fees',()=>scrFeesDue());
+
+M('lateFine','Late Fine','⏱️','Finance & Fees',()=>scrLateFine());
+
+// Round 25 — BULK FEE UPDATE: accountant ka kaam, isliye Finance & Fees me (Students Master se hata diya).
+// Class → students list → tick → Fee Plan choose → Apply. Billing engine live hai, dues turant recalculate.
+M('bulkFee','Bulk Fee Update','⚡','Finance & Fees',()=>scrBulkFee());
+const BF={cls:''};
+function scrBulkFee(){
+  const cls=[...new Set(tbl('students').filter(s=>s.status==='Active').map(s=>s.class))].sort();
+  const plans=tbl('feePlans');
+  if(!plans.length){$('#main').innerHTML='<div class="page-h"><div><h1>⚡ Bulk Fee Update</h1></div></div><div class="empty"><div class="e-ic">📐</div><b>Pehle Fee Plan banayein</b><p class="small">Finance & Fees → Fee Plans me class-wise plans add karo, phir yahan students ko bulk assign karo.</p></div>';return;}
+  const stu=tbl('students').filter(s=>s.status==='Active'&&(!BF.cls||s.class===BF.cls))
+    .sort((a,b)=>String(a.class).localeCompare(String(b.class))||String(a.name).localeCompare(String(b.name)));
+  const planOf=n=>plans.find(p=>p.name===n)||{};
+  $('#main').innerHTML='<div class="page-h"><div><h1>⚡ Bulk Fee Update</h1><div class="sub">Fee Plan class-wise bulk assign — accountant ka kaam, ab Finance module me (Students Master se transfer) • billing live recalculate hota hai</div></div></div>'+
+  '<div class="card"><div class="frm" style="grid-template-columns:1fr 1fr"><div class="f"><label>Step 1 — Class</label><select id="bfCls"><option value="">All classes</option>'+cls.map(c=>'<option'+(BF.cls===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></div>'+
+  '<div class="f"><label>Step 3 — New Fee Plan (ticked students par apply hoga)</label><select id="bfPlan">'+plans.map(p=>'<option value="'+esc(p.name)+'">'+esc(p.name)+' — '+esc(p.class)+' • tuition '+fmtMoney(p.tuition||0)+'/mo</option>').join('')+'</select></div></div>'+
+  '<p class="small muted mt8 mb"><b>Step 2</b> — students tick karo (sirf chosen class ki list). Apply karte hi har ticked student ka Fee Plan set ho jata hai aur due/ledger turant naye plan se calculate hota hai. Mistake? System → Undo Center se poora restore.</p>'+
+  '<div class="tbl-wrap" style="max-height:420px"><table class="tbl"><thead><tr><th style="width:34px"><input type="checkbox" id="bfAll" style="margin:0"></th><th>#</th><th>Student</th><th>Class</th><th>Current Fee Plan</th><th class="num">Tuition (monthly)</th></tr></thead><tbody>'+
+  stu.map((s,i)=>{const p=planOf(s.feesPlan);return '<tr><td><input type="checkbox" class="bfCk" data-id="'+esc(s.id)+'" style="margin:0"></td><td>'+(i+1)+'</td><td>'+personCell('students',s)+'</td><td>'+esc(s.class)+'</td><td>'+(s.feesPlan?'<span class="badge b-info">'+esc(s.feesPlan)+'</span>':'<span class="small muted">— no plan —</span>')+'</td><td class="num">'+(p.tuition!=null?fmtMoney(p.tuition):'—')+'</td></tr>';}).join('')+
+  (stu.length?'':'<tr><td colspan="6"><div class="empty">'+(BF.cls?'Is class me koi Active student nahi':'Pehle class chuno')+'</div></td></tr>')+'</tbody></table></div>'+
+  '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><button class="btn btn-pri" data-act="bfApply" id="bfBtn" disabled>✅ Apply to 0 selected</button><span class="small muted">Ticked students only • class filter se list pehle chhanto</span></div></div>';
+  $('#bfCls').addEventListener('change',()=>{BF.cls=$('#bfCls').value;scrBulkFee();});
+  const cnt=()=>{const n=$$('.bfCk').filter(c=>c.checked).length;const b=$('#bfBtn');if(b){b.textContent='✅ Apply to '+n+' selected';b.disabled=!n;}};
+  $('#bfAll').addEventListener('change',()=>{$$('.bfCk').forEach(c=>{c.checked=$('#bfAll').checked;});cnt();});
+  $$('.bfCk').forEach(c=>c.addEventListener('change',cnt));
+}
+ACT.bfApply=()=>{
+  if(!can('feePlans','e')&&!can('students','e'))return toast('Permission denied — Fee Plan edit access chahiye','bad');
+  const ids=$$('.bfCk').filter(c=>c.checked).map(c=>c.dataset.id);
+  if(!ids.length)return toast('Pehle students tick karo','bad');
+  const plan=$('#bfPlan').value;
+  const p=tbl('feePlans').find(x=>x.name===plan);
+  if(!p)return toast('Fee Plan select karo','bad');
+  confirmDo('Apply Fee Plan "'+plan+'" to '+ids.length+' students?',()=>{
+    const before=clone(tbl('students'));
+    let n=0;
+    ids.forEach(id=>{const s=rowById(id,'students');if(!s)return;if(s.feesPlan!==plan){s.feesPlan=plan;n++;}});
+    undoPush('Bulk fee update: '+n+' students → '+plan,{type:'rows',tab:'students',rows:before});
+    audit('EDIT','students','','bulk fee update: '+n+' students → fee plan '+plan+' ('+p.class+' • tuition '+fmtMoney(p.tuition||0)+'/mo)');
+    save();rerender();
+    toast(n+' students → '+plan+' ✓ — dues aur ledger turant naye plan se calculate honge','ok');
+  });
+};
 
 C('feeDisc','Discounts & Concessions','🎁','Finance & Fees','feeDisc');
 
@@ -4070,7 +4375,13 @@ function feeSchedule(stu){
 }
 // Late fine = per-day charge on every instalment that was paid (or is still unpaid) after its due date.
 // Fines already posted to the Fines table (auto rows with `fineUpto`) are not charged twice.
+// OPTIONAL (Round 24): the school can switch it OFF (feeRules.fineOn) and exempt individual students
+// (DB.meta.fineExempt) from the Late Fine screen — posted fines stay in the ledger, but nothing new accrues.
+function fineOn(){const r=DB.meta.feeRules||{};return Number(r.fineOn===undefined?1:r.fineOn)?1:0;}
+function fineExempts(){return DB.meta.fineExempt||(DB.meta.fineExempt={});}
 function lateFine(stu){
+  if(fineExempts()[String(stu.admNo)])return 0;
+  if(!fineOn())return 0;
   const rules=DB.meta.feeRules||{},perDay=Number(rules.finePerDay||0),cap=Number(rules.fineCap||0);
   const sch=feeSchedule(stu);if(!perDay||!sch.length)return 0;
   const adm=String(stu.admNo);
@@ -4135,10 +4446,13 @@ function studentDue(stu){
 // Billing rules form (Master Control → Fee billing rules)
 function feeRulesForm(){
   const r={dueDay:10,finePerDay:10,fineCap:500,siblingPct:10,...DB.meta.feeRules};
-  openModal({title:'Fee billing rules',body:'<p class="small muted mb">The academic year begins in April; tuition and transport accrue monthly (or quarterly when the plan says so). Annual charges and the admission fee accrue once; exam and activity charges at the start of each term. Late fine is calculated per instalment after its due day and posted automatically when the next payment is collected.</p><div class="frm">'+[['feeTermMonths','Months per term (1–12)',Number(DB.meta.feeTermMonths)||6],['dueDay','Due day of every month (1–28)',r.dueDay],['finePerDay','Late fine per day (₹)',r.finePerDay],['fineCap','Maximum late fine per instalment (₹, 0 = no cap)',r.fineCap],['siblingPct','Sibling concession on tuition (%) — younger child',r.siblingPct]].map(([k,l,v])=>'<div class="f"><label>'+l+'</label><input type="number" min="0" step="0.01" name="rule_'+k+'" value="'+esc(v)+'"></div>').join('')+'</div>',footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="saveFeeRules">Save billing rules</button>',onMount(ov){$('#saveFeeRules',ov).onclick=async()=>{
+  openModal({title:'Fee billing rules',body:'<p class="small muted mb">The academic year begins in April; tuition and transport accrue monthly (or quarterly when the plan says so). Annual charges and the admission fee accrue once; exam and activity charges at the start of each term. Late fine is calculated per instalment after its due day and posted automatically when the next payment is collected.</p>'+
+  '<label style="display:flex;gap:9px;align-items:center;margin:2px 0 12px;font-size:12.5px;cursor:pointer;background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:9px 12px"><input type="checkbox" id="ruleFineOn" style="width:16px;height:16px;margin:0;cursor:pointer"'+(Number(r.fineOn===undefined?1:r.fineOn)?' checked':'')+'> <span><b>Late fine enable karein (optional)</b> — OFF karne par koi naya late fine auto-calculate nahi hoga; posted fines ledger me rehte hain aur Late Fine screen se manual apply/remove dono chalte hain.</span></label>'+
+  '<div class="frm">'+[['feeTermMonths','Months per term (1–12)',Number(DB.meta.feeTermMonths)||6],['dueDay','Due day of every month (1–28)',r.dueDay],['finePerDay','Late fine per day (₹)',r.finePerDay],['fineCap','Maximum late fine per instalment (₹, 0 = no cap)',r.fineCap],['siblingPct','Sibling concession on tuition (%) — younger child',r.siblingPct]].map(([k,l,v])=>'<div class="f"><label>'+l+'</label><input type="number" min="0" step="0.01" name="rule_'+k+'" value="'+esc(v)+'"></div>').join('')+'</div>',footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="saveFeeRules">Save billing rules</button>',onMount(ov){$('#saveFeeRules',ov).onclick=async()=>{
     const next={};for(const k of ['feeTermMonths','dueDay','finePerDay','fineCap','siblingPct']){next[k]=Number($('[name="rule_'+k+'"]',ov).value);if(!Number.isFinite(next[k])||next[k]<0)return toast('Enter non-negative numbers only','bad');}
     if(next.feeTermMonths<1||next.feeTermMonths>12)return toast('Term length must be 1–12 months','bad');
     if(next.dueDay<1||next.dueDay>28)return toast('Due day must be 1–28','bad');
+    next.fineOn=$('#ruleFineOn',ov).checked?1:0;
     DB.meta.feeTermMonths=next.feeTermMonths;delete next.feeTermMonths;DB.meta.feeRules=next;
     audit('EDIT','settings','','fee billing rules updated');await save();if(!saveBlocked){closeModal();toast('Billing rules saved','ok');}
   };}});
@@ -4146,10 +4460,10 @@ function feeRulesForm(){
 
 function scrFeesCollect(){
   const clsSel='<select class="mini" id="fcClass"><option value="">All classes</option>'+dy().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select>';
-  $('#main').innerHTML='<div class="page-h"><div><h1>💳 Collect Fees</h1><div class="sub">Cash, Cheque, UPI, Card, Bank Transfer, Online Gateway • partial / advance payment • refund • late fine after due date</div></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>💳 Collect Fees</h1><div class="sub">Cash, Cheque, UPI, Card, Bank Transfer, Online Gateway • partial / advance payment • refund • optional late fine (per-day) — apply / remove from the Late Fine screen</div></div></div>'+
   '<div class="toolbar">'+clsSel+'<input class="q" id="fcQ" placeholder="Search student / adm no…"><span class="sp"></span><button class="btn btn-ghost" data-nav="feeday">📅 Daily collection report</button><button class="btn btn-ghost" data-act="fcExport">📤 Export dues</button></div>'+
   '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Class</th><th>Plan</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Disc.</th><th class="num">Fine</th><th class="num">Late fine</th><th class="num">Due</th><th style="text-align:right">Action</th></tr></thead><tbody id="fcBody"></tbody></table></div>'+
-  '<p class="muted small mt8">ℹ️ Due = Tuition × months (ya quarterly) + Transport (route-wise) + Annual + Admission (ek baar) + Exam/Activity × terms − paid − discount − sibling concession + fine + late fine. Rules: Master Control → Fee billing rules.</p>';
+  '<p class="muted small mt8">ℹ️ Due = Tuition × months (or quarterly) + Transport (route-wise) + Annual + Admission (one-time) + Exam/Activity × terms − paid − discount − sibling concession + fine + late fine (optional). Rules + ON/OFF toggle: ⏱️ Late Fine screen ya Master Control → Fee billing rules.</p>';
   const load=()=>{
     const cls=$('#fcClass').value,q=$('#fcQ').value.toLowerCase();
     let list=tbl('students').filter(s=>s.status==='Active'&&(!cls||s.class===cls)&&(!q||(s.name||'').toLowerCase().includes(q)||(s.admNo||'').toLowerCase().includes(q)));
@@ -4194,8 +4508,8 @@ ACT.fcOpen=el=>{
     '<div class="f fc-pay"><label>Fee Heads — checklist (tick the heads you are collecting; amounts editable; sum = Gross)</label><div style="border:1px solid var(--line);border-radius:10px;max-height:320px;overflow:auto">'+chk+'</div></div>'+
     '<div class="f fc-refund hidden"><label>Fee Head</label><select id="fcRHead">'+heads.map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
     '<div class="f fc-refund hidden"><label>Refund Amount</label><input id="fcRAmt" type="number" min="0"><p class="hint">Refund cannot exceed the amount paid.</p></div>'+
-    '<div class="f fc-pay"><label>Concession</label><div style="display:flex;gap:8px;align-items:stretch"><select id="fcConc" style="flex:1;padding:7px 8px;border-radius:8px"><option value="">— None —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'">'+esc(c.name)+' ('+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val)+' fixed')+' • '+esc(c.head||'Tuition Fee')+')</option>').join('')+'</select><input id="fcConcAmt" type="number" min="0" value="0" style="width:118px;text-align:right;padding:7px 8px;border:1px solid var(--line);border-radius:8px"></div><p class="hint">Concession type chunte hi amount auto-apply hota hai (Percent = gross ka %, Fixed = flat). Naye type Master Control → Concession Types me banaein. Amount manually bhi edit kar sakte hain.</p></div>'+
-    '<div class="fc-pay" style="background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between"><span class="small muted">Gross (tick kiye heads ka sum)</span><b id="fcGross">₹0</b></div><div style="display:flex;justify-content:space-between"><span class="small muted">Concession</span><b id="fcConcV" style="color:#047857">−₹0</b></div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:5px;padding-top:6px"><span><b>NET PAYABLE</b></span><b id="fcNet" style="color:var(--pri);font-size:16px">₹0</b></div></div>'+
+    '<div class="f fc-pay"><label>Concession</label><div style="display:flex;gap:8px;align-items:stretch"><select id="fcConc" style="flex:1;padding:7px 8px;border-radius:8px"><option value="">— None —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'">'+esc(c.name)+' ('+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val)+' fixed')+' • '+esc(c.head||'Tuition Fee')+')</option>').join('')+'</select><input id="fcConcAmt" type="number" min="0" value="0" style="width:118px;text-align:right;padding:7px 8px;border:1px solid var(--line);border-radius:8px"></div><p class="hint">The amount auto-applies from the selected concession type (Percent = % of gross, Fixed = flat). New types: Master Control → Concession Types. The amount can also be edited manually.</p></div>'+
+    '<div class="fc-pay" style="background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between"><span class="small muted">Gross (sum of the ticked fee heads)</span><b id="fcGross">₹0</b></div><div style="display:flex;justify-content:space-between"><span class="small muted">Concession</span><b id="fcConcV" style="color:#047857">−₹0</b></div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:5px;padding-top:6px"><span><b>NET PAYABLE</b></span><b id="fcNet" style="color:var(--pri);font-size:16px">₹0</b></div></div>'+
     '</div>'+
     '<div>'+
     '<div class="f"><label>Date</label><input id="fcDate" type="date" value="'+today()+'" max="'+today()+'"></div>'+
@@ -4335,7 +4649,9 @@ function receiptHTML(row,nd){
   '<tr><th>Balance Due</th><td><b>'+(bal==null?'—':fmtMoney(bal))+'</b></td><th>Session</th><td>'+esc(row.ses||SESS())+'</td></tr></table>'+
   (!refund&&row.heads?'<div style="margin-top:8px"><b class="small">Fee heads breakdown</b><table style="margin-top:4px">'+Object.entries(row.heads).map(([h,a])=>'<tr><td>'+esc(h)+'</td><td style="text-align:right;width:130px">'+fmtMoney(a)+'</td></tr>').join('')+(Number(row.concAmt||0)>0?'<tr><td>Concession'+(row.concName?' — '+esc(row.concName):'')+'</td><td style="text-align:right;color:#047857">−'+fmtMoney(row.concAmt)+'</td></tr><tr><td><b>Gross</b></td><td style="text-align:right"><b>'+fmtMoney(row.gross)+'</b></td></tr>':'')+'</table></div>':'')+
   (bal===0?'<p class="c" style="margin:8px 0"><b style="color:#047857;border:2px solid #047857;border-radius:8px;padding:3px 10px;letter-spacing:1px">PAID IN FULL</b></p>':'')+
-  '<p class="small muted">'+(row.note?'Note: '+esc(row.note):'')+(row.by?' • Received by '+esc(row.by):'')+'</p><div class="prt-sign"><div>Receiver</div><div>Authorised Signatory</div></div><p class="c small" style="margin-top:14px">Computer generated receipt • '+esc(s.name)+' • Session '+esc(SESS())+'</p></div>';
+  '<p class="small muted">'+(row.note?'Note: '+esc(row.note):'')+(row.by?' • Received by '+esc(row.by):'')+'</p>'+
+  sigBlockHTML('feeReceipt',[{label:'Receiver',staff:null}],'Authorised Signatory')+
+  '<p class="c small" style="margin-top:14px">Computer generated receipt • '+esc(s.name)+' • Session '+esc(SESS())+'</p></div>';
 };
 
 ACT.fcPrint=el=>{
@@ -4385,6 +4701,111 @@ ACT.dueRemind=()=>{
   audit('SEND','feeColl','',list.length+' reminders');save();toast(list.length+' reminders sent','ok');rerender();
 };
 
+// ================= LATE FINE (optional, per-day) — Round 24 =================
+// Ek hi screen se poora late fine control: ON/OFF toggle, per-day rate (Fee billing rules),
+// per-student pending calculation (days × rate, cap ke saath), Apply / Apply-all, Remove aur Exemption.
+function lateInfo(stu){
+  const rules=DB.meta.feeRules||{},perDay=Number(rules.finePerDay||0),cap=Number(rules.fineCap||0);
+  const sch=feeSchedule(stu),adm=String(stu.admNo),t=today();
+  const pays=tbl('feeColl').filter(c=>inSession(c)&&String(c.admNo)===adm).slice().sort((a,b)=>a.date>b.date?1:a.date<b.date?-1:0);
+  let cum=0;const cums=pays.map(p=>{cum+=Number(p.amount||0);return {date:p.date,cum:cum};});
+  let dueCum=0,days=0,inst=0;
+  sch.forEach(x=>{
+    dueCum+=x.amount;const hit=cums.find(c=>c.cum>=dueCum);const end=hit?hit.date:t;
+    let d=(new Date(end)-new Date(x.dueDate))/86400000;d=Math.round(d);
+    if(d>0){days+=d;inst++;}
+  });
+  const posted=tbl('fine').filter(f=>inSession(f)&&String(f.admNo)===adm&&f.type==='Late fee').reduce((s,f)=>s+Number(f.amount||0),0);
+  return {perDay:perDay,cap:cap,days:days,inst:inst,posted:posted,pending:lateFine(stu)};
+}
+function scrLateFine(){
+  if(!can('fine','v')&&!can('feeColl','v')){$('#main').innerHTML='<div class="empty"><div class="e-ic">🔐</div><b>Access denied</b></div>';return;}
+  const rules=DB.meta.feeRules||{},on=fineOn(),cap=Number(rules.fineCap||0);
+  const clsSel='<select class="mini" id="lfCls"><option value="">All classes</option>'+dy().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select>';
+  const list=tbl('students').filter(s=>s.status==='Active').filter(canTouchStudent);
+  const infos=list.map(s=>({s:s,i:lateInfo(s)}));
+  const pend=infos.reduce((a,x)=>a+x.i.pending,0),posted=infos.reduce((a,x)=>a+x.i.posted,0);
+  const exN=list.filter(s=>fineExempts()[String(s.admNo)]).length;
+  $('#main').innerHTML='<div class="page-h"><div><h1>⏱️ Late Fine</h1><div class="sub">Optional late fine — per-day, per-instalment • apply / remove manually • per-day fine processing • status: <b style="color:'+(on?'var(--ok)':'var(--bad)')+'">'+(on?'ENABLED':'OFF (koi naya late fine nahi lagega)')+'</b></div></div>'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('fine','a')?'<button class="btn '+(on?'btn-warn':'btn-ok')+'" data-act="lfToggle">'+(on?'⏸ Turn OFF (optional)':'▶ Turn ON')+'</button><button class="btn btn-ghost" data-act="lfRules">⚙ Per-day rate & rules</button><button class="btn btn-pri" data-act="lfApplyAll">⚡ Apply all pending (in view)</button>':'')+'</div></div>'+
+  '<div class="kpi-grid" style="margin-bottom:14px">'+[['Pending (calculated)',fmtMoney(pend)],['Posted this session',fmtMoney(posted)],['Students exempted',exN],['Per-day rate','₹'+(Number(rules.finePerDay)||0)+(cap?' • cap ₹'+cap:' • no cap')]].map(([l,v])=>'<div class="kpi"><div><div class="kpi-v">'+v+'</div><div class="kpi-l">'+l+'</div></div></div>').join('')+'</div>'+
+  '<div class="toolbar">'+clsSel+'<input class="q" id="lfQ" placeholder="Search student / adm no…"><span class="sp"></span></div>'+
+  '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Class</th><th class="num">Overdue instalments</th><th class="num">Late days</th><th class="num">Pending (calc)</th><th class="num">Posted (ledger)</th><th>Status</th><th style="text-align:right">Action</th></tr></thead><tbody id="lfBody"></tbody></table></div>'+
+  '<p class="muted small mt8">ℹ️ Pending = late days × per-day rate (₹'+(Number(rules.finePerDay)||0)+'/day'+(cap?', max ₹'+cap+' per instalment':'')+') — har instalment apne due date ke baad ke dinon ke liye gina jata hai (Fee billing rules me due day + rate set hota hai). <b>Apply</b> karne par fine ledger me post hota hai aur Due me jud jata hai; payment collect karte waqt bhi pending fine auto-post hota hai (jab late fine ON ho). <b>Remove</b> posted fine rows hata deta hai aur student ko exempt (aage se auto nahi lagega) kar deta hai — exemption <b>Exempt / Un-exempt</b> se alag se bhi toggle hoti hai. Screen ka naam: Finance &amp; Fees → Late Fine.</p>';
+  const load=()=>{
+    const cls=$('#lfCls').value,q=$('#lfQ').value.toLowerCase();
+    let view=infos.filter(x=>(!cls||x.s.class===cls)&&(!q||(x.s.name||'').toLowerCase().includes(q)||(x.s.admNo||'').toLowerCase().includes(q)));
+    const c=can('fine','a');
+    $('#lfBody').innerHTML=view.map(x=>{
+      const ex=!!fineExempts()[String(x.s.admNo)];
+      const badge=ex?'<span class="badge b-mut">Exempt</span>':(x.i.pending>0?'<span class="badge b-warn">pending '+fmtMoney(x.i.pending)+'</span>':(x.i.posted>0?'<span class="badge b-ok">posted</span>':'<span class="badge b-mut">—</span>'));
+      const acts=c?[
+        x.i.pending>0&&!ex?'<button class="btn btn-pri btn-sm" data-act="lfApply" data-id="'+esc(x.s.id)+'">Apply ₹'+fmtMoney(x.i.pending)+'</button>':'',
+        x.i.posted>0?'<button class="btn btn-ghost btn-sm" data-act="lfRemove" data-id="'+esc(x.s.id)+'">🗑 Remove</button>':'',
+        ex?'<button class="btn btn-ghost btn-sm" data-act="lfExempt" data-id="'+esc(x.s.id)+'">↩ Un-exempt</button>':'<button class="btn btn-ghost btn-sm" data-act="lfExempt" data-id="'+esc(x.s.id)+'">🚫 Exempt</button>'
+      ].filter(Boolean).join(' '):'';
+      return '<tr><td>'+personCell('students',x.s)+'</td><td>'+esc(x.s.class)+'</td><td class="num">'+x.i.inst+'</td><td class="num">'+x.i.days+'</td><td class="num" style="color:'+(x.i.pending>0?'var(--bad)':'inherit')+'">'+fmtMoney(x.i.pending)+'</td><td class="num">'+fmtMoney(x.i.posted)+'</td><td>'+badge+'</td><td><div class="rowact">'+acts+'</div></td></tr>';
+    }).join('')||'<tr><td colspan="8"><div class="empty">No students</div></td></tr>';
+  };
+  $('#lfCls').addEventListener('change',load);$('#lfQ').addEventListener('input',load);load();
+}
+ACT.lfToggle=()=>{
+  if(!can('fine','a'))return toast('Permission denied','bad');
+  const rules=DB.meta.feeRules||{};rules.fineOn=fineOn()?0:1;DB.meta.feeRules=rules;
+  audit('EDIT','fine','','late fine '+(rules.fineOn?'ENABLED':'DISABLED')+' (optional toggle)');
+  save();rerender();toast('Late fine '+(rules.fineOn?'ON ✓ — per-day calculation active':'OFF ✓ — koi naya late fine nahi lagega'),'ok');
+};
+ACT.lfRules=()=>{if(!can('fine','a'))return toast('Permission denied','bad');feeRulesForm();};
+ACT.lfApply=el=>{
+  if(!can('fine','a'))return toast('Permission denied — no fines access','bad');
+  const s=rowById(el.dataset.id,'students');if(!s)return toast('Student not found','bad');
+  if(!canTouchStudent(s))return toast('Access denied — outside your scope','bad');
+  const d=lateInfo(s);if(!d.pending)return toast('No pending late fine for this student','bad');
+  tbl('fine').unshift({id:uid('fn'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,amount:d.pending,type:'Late fee',reason:'Late fine (manual apply) — '+d.inst+' instalment(s), '+d.days+' late day(s) @ ₹'+d.perDay+'/day',date:today(),auto:1,fineUpto:monthsElapsed()});
+  undoPush('Late fine applied — '+s.name,{type:'add',tab:'fine',id:tbl('fine')[0].id});
+  audit('ADD','fine',s.admNo,'late fine applied ₹'+d.pending+' (manual, '+d.days+' day(s) @ ₹'+d.perDay+'/day)');
+  save();rerender();toast('Late fine '+fmtMoney(d.pending)+' applied — '+s.name+' (Due me jud gaya)','ok');
+};
+ACT.lfApplyAll=()=>{
+  if(!can('fine','a'))return toast('Permission denied','bad');
+  const cls=$('#lfCls')?$('#lfCls').value:'';
+  const hits=tbl('students').filter(s=>s.status==='Active'&&(!cls||s.class===cls)).filter(canTouchStudent).map(s=>({s:s,d:lateInfo(s)})).filter(x=>x.d.pending>0);
+  if(!hits.length)return toast('No pending late fine in this view','bad');
+  const tot=hits.reduce((a,x)=>a+x.d.pending,0);
+  openModal({title:'⚡ Apply late fine — '+hits.length+' students',body:'<p>Pending total <b style="color:var(--bad)">'+fmtMoney(tot)+'</b> — rate ₹'+(Number((DB.meta.feeRules||{}).finePerDay)||0)+'/day'+(Number((DB.meta.feeRules||{}).fineCap||0)?' • cap ₹'+(DB.meta.feeRules||{}).fineCap:'')+'</p><p class="small muted">Har selected student ke ledger me ek Late fee row post hogi (fineUpto = current month, dobara double post nahi hoga). Exempt students skip hote hain.</p>',
+  footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="lfAllGo">Confirm — apply to '+hits.length+'</button>',
+  onMount(ov){$('#lfAllGo',ov).onclick=()=>{
+    let n=0;hits.forEach(x=>{
+      tbl('fine').unshift({id:uid('fn'),ses:SESS(),admNo:x.s.admNo,name:x.s.name,class:x.s.class,amount:x.d.pending,type:'Late fee',reason:'Late fine (bulk apply) — '+x.d.inst+' instalment(s), '+x.d.days+' late day(s) @ ₹'+x.d.perDay+'/day',date:today(),auto:1,fineUpto:monthsElapsed()});n++;});
+    audit('ADD','fine','','late fine bulk apply → '+n+' students, total ₹'+tot);
+    save();closeModal();rerender();toast(n+' students par late fine applied ✓','ok');};}});
+};
+ACT.lfRemove=el=>{
+  if(!can('fine','a'))return toast('Permission denied','bad');
+  const s=rowById(el.dataset.id,'students');if(!s)return;
+  if(!canTouchStudent(s))return toast('Access denied — outside your scope','bad');
+  const rows=tbl('fine').filter(f=>inSession(f)&&String(f.admNo)===String(s.admNo)&&f.type==='Late fee');
+  if(!rows.length)return toast('No posted late fine to remove','bad');
+  const tot=rows.reduce((a,f)=>a+Number(f.amount||0),0);
+  openModal({title:'🗑 Remove late fine — '+esc(s.name),body:'<p>Posted late fine <b>'+fmtMoney(tot)+'</b> ('+rows.length+' row'+(rows.length>1?'s':'')+') ledger se hat jayegi aur student <b>exempt</b> ho jayega — aage se auto late fine nahi lagega.</p><p class="small muted">Due wapas calculate ho jayega (fine amount Due se nikal jayega). Action audit + undo me rahega.</p>',
+  footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-bad" id="lfRmGo">Remove + exempt</button>',
+  onMount(ov){$('#lfRmGo',ov).onclick=()=>{
+    undoPush('Late fine removed — '+s.name,{type:'rows',tab:'fine',rows:clone(rows)});
+    rows.forEach(r=>delRow('fine',r.id));
+    fineExempts()[String(s.admNo)]=today();
+    audit('DEL','fine',s.admNo,'late fine removed ₹'+tot+' + exempted');
+    save();closeModal();rerender();toast('Late fine removed — student exempted ✓','ok');};}});
+};
+ACT.lfExempt=el=>{
+  if(!can('fine','a'))return toast('Permission denied','bad');
+  const s=rowById(el.dataset.id,'students');if(!s)return;
+  if(!canTouchStudent(s))return toast('Access denied — outside your scope','bad');
+  const ex=fineExempts();
+  if(ex[String(s.admNo)]){delete ex[String(s.admNo)];audit('EDIT','fine',s.admNo,'exemption removed — late fine active again');toast('Exemption hati — late fine active ✓','ok');}
+  else{ex[String(s.admNo)]=today();audit('EDIT','fine',s.admNo,'exempted from late fine');toast(s.name+' exempted — koi late fine nahi lagega ✓','ok');}
+  save();rerender();
+};
+
 // ================= DAILY COLLECTION REPORT =================
 function scrFeeDay(){
   const d=(document.getElementById('fdayDate')&&document.getElementById('fdayDate').value)||today();
@@ -4396,12 +4817,12 @@ function scrFeeDay(){
   // multi-head receipts ko head-wise expand karo (head-wise totals sahi banein)
   const headRows=[];rows.forEach(r=>{if(r.heads)Object.entries(r.heads).forEach(([h,a])=>headRows.push({h:h,a:a}));else headRows.push({h:r.head||'—',a:Number(r.amount||0)});});
   const heads=[...new Set(headRows.map(x=>x.h))];
-  $('#main').innerHTML='<div class="page-h"><div><h1>📅 Daily Collection Report</h1><div class="sub">Each receipt on its own date • mode-wise and head-wise totals • Fee Defaulter List ke totals isi billing engine se aate hain</div></div><div style="display:flex;gap:8px"><input type="date" id="fdayDate" value="'+esc(d)+'" max="'+today()+'"><button class="btn btn-ghost" data-act="fdayExport">📤 Export</button><button class="btn btn-ghost" data-act="fdayPrint">🖨️ Print</button></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>📅 Daily Collection Report</h1><div class="sub">Each receipt on its own date • mode-wise and head-wise totals • The Fee Defaulter List totals come from this same billing engine</div></div><div style="display:flex;gap:8px"><input type="date" id="fdayDate" value="'+esc(d)+'" max="'+today()+'"><button class="btn btn-ghost" data-act="fdayExport">📤 Export</button><button class="btn btn-ghost" data-act="fdayPrint">🖨️ Print</button></div></div>'+
   '<div class="kpi-grid" style="margin-bottom:14px">'+[['Receipts',rows.length],['Collected',fmtMoney(collected)],['Refunds',fmtMoney(refunds)],['Net collection',fmtMoney(net)],['Concession',fmtMoney(rows.reduce((s,r)=>s+Number(r.concAmt||0),0))]].map(([l,v])=>'<div class="kpi"><div><div class="kpi-v">'+v+'</div><div class="kpi-l">'+l+'</div></div></div>').join('')+'</div>'+
   '<div class="g2"><div class="card"><h3>By payment mode</h3>'+miniTable([[m=>esc(m),'Mode'],[m=>rows.filter(r=>r.mode===m).length,'Receipts'],[m=>fmtMoney(rows.filter(r=>r.mode===m).reduce((s,r)=>s+Number(r.amount||0),0)),'Amount']],modes.length?modes:['—'])+'</div>'+
   '<div class="card"><h3>By fee head</h3>'+miniTable([[h=>esc(h),'Head'],[h=>headRows.filter(x=>x.h===h).length,'Heads'],[h=>fmtMoney(headRows.filter(x=>x.h===h).reduce((s,x)=>s+x.a,0)),'Amount']],heads.length?heads:['—'])+'</div></div>'+
   '<div class="card mt16"><h3>Receipts — '+esc(fmtDate(d))+'</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Receipt</th><th>Student</th><th>Class</th><th>Head</th><th>Mode</th><th>Ref</th><th class="num">Amount</th><th>Received by</th></tr></thead><tbody>'+
-  rows.map(r=>'<tr><td><b>'+esc(r.recNo)+'</b>'+(r.type==='Refund'?' <span class="badge b-bad">refund</span>':'')+'</td><td>'+esc(r.name)+' ('+esc(r.admNo)+')</td><td>'+esc(r.class)+'</td><td>'+esc(headsSummary(r))+'</td><td>'+esc(r.mode)+(r.ifsc?' <span class="small muted">IFSC '+esc(r.ifsc)+'</span>':'')+'</td><td>'+esc(r.ref||'—')+'</td><td class="num">'+fmtMoney(r.amount)+(Number(r.concAmt||0)>0?' <span class="small" style="color:#047857">(−'+fmtMoney(r.concAmt)+' conc)</span>':'')+'</td>'+esc(r.by||'')+'</td></tr>').join('')+
+  rows.map(r=>'<tr><td><b>'+esc(r.recNo)+'</b>'+(r.type==='Refund'?' <span class="badge b-bad">refund</span>':'')+' <button class="act-b" title="Print this receipt" data-act="fcPrintGo" data-rec="'+esc(r.recNo)+'">🧾</button></td><td>'+esc(r.name)+' ('+esc(r.admNo)+')</td><td>'+esc(r.class)+'</td><td>'+esc(headsSummary(r))+'</td><td>'+esc(r.mode)+(r.ifsc?' <span class="small muted">IFSC '+esc(r.ifsc)+'</span>':'')+'</td><td>'+esc(r.ref||'—')+'</td><td class="num">'+fmtMoney(r.amount)+(Number(r.concAmt||0)>0?' <span class="small" style="color:#047857">(−'+fmtMoney(r.concAmt)+' conc)</span>':'')+'</td>'+esc(r.by||'')+'</td></tr>').join('')+
   (rows.length?'<tr><td colspan="6" style="text-align:right"><b>Total</b></td><td class="num"><b>'+fmtMoney(net)+'</b></td><td></td></tr>':'<tr><td colspan="8"><div class="empty">No receipts on this date</div></td></tr>')+'</tbody></table></div></div>';
   $('#fdayDate').addEventListener('change',()=>scrFeeDay());
 };
@@ -4420,7 +4841,7 @@ ACT.fdayPrint=()=>{
 function scrTally(){
   $('#main').innerHTML='<div class="page-h"><div><h1>📊 Tally XML Export</h1><div class="sub">Vouchers → Tally Prime import (Gateway of Tally → Import Vouchers)</div></div><div style="display:flex;gap:8px"><button class="btn btn-pri" data-act="tallyXml">⬇️ Download Tally XML</button><button class="btn btn-ghost" data-act="tallyCsv">📤 Tally-ready CSV</button></div></div>'+
   '<div class="card"><b>Steps (Tally Prime)</b><ol class="small" style="line-height:1.9;margin:8px 0 0 18px"><li>Open Tally → select company → <b>Gateway of Tally → Import → Vouchers</b></li><li>Choose the <b>Download Tally XML</b> file from here</li><li>Keep “Ignore duplicates” on in options → Import</li></ol>'+
-  '<p class="small muted mt8">Session '+esc(SESS())+' ke '+tbl('vouchers').length+' vouchers + '+tbl('feeColl').length+' fee receipts will be exported. Ledger names must match the Ledger Heads module names.</p></div>';
+  '<p class="small muted mt8">Session '+esc(SESS())+': '+tbl('vouchers').length+' vouchers + '+tbl('feeColl').length+' fee receipts will be exported. Ledger names must match the Ledger Heads module names.</p></div>';
 };
 
 ACT.tallyXml=()=>{
@@ -4555,18 +4976,18 @@ ACT.concApply=()=>{
   const cks=$$('.ccCk').filter(c=>c.checked&&!c.disabled);
   if(!cks.length)return toast('No student selected in the preview','bad');
   const total=cks.reduce((s,c)=>s+Number(c.dataset.amt||0),0);
-  openModal({title:'🎟️ Bulk concession — '+cks.length+' students',body:'<p>Concession <b>'+esc(tn)+'</b> head <b>'+esc(head)+'</b> par — total <b style="color:#047857">−'+fmtMoney(total)+'</b></p><p class="small muted">Har student ke ledger me Discount row judegi aur Due kam hogi. Ye action ledger me dikhega (ledger se hata bhi sakte hain).</p>',footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="ccGo">Confirm apply</button>',
+  openModal({title:'🎟️ Bulk concession — '+cks.length+' students',body:'<p>Concession <b>'+esc(tn)+'</b> head <b>'+esc(head)+'</b> — total <b style="color:#047857">−'+fmtMoney(total)+'</b></p><p class="small muted">A Discount row is added to each selected student ledger and the Due reduces. Entries are visible in the ledger and can be removed from there.</p>',footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="ccGo">Confirm apply</button>',
   onMount(ov){$('#ccGo',ov).onclick=()=>{
     let n=0;cks.forEach(c=>{const s=rowById(c.dataset.id,'students');if(!s)return;
       tbl('feeDisc').unshift({id:uid('fd'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,head:head,amount:Math.round(Number(c.dataset.amt)||0),type:tn,reason:tn+' (bulk apply '+today()+')',approvedBy:ME.name,date:today()});n++;});
     audit('ADD','feeDisc','','bulk concession "'+tn+'" → '+n+' students ('+head+') total −₹'+total);
-    save();closeModal();rerender();toast(n+' students par concession lag gayi ✓','ok');};}});
+    save();closeModal();rerender();toast(n+' students — concession applied ✓','ok');};}});
 };
 ACT.concDel=el=>{
   if(!can('feeDisc','d'))return toast('Permission denied','bad');
   const r=rowById(el.dataset.id,'feeDisc');if(!r)return;
   if(!confirm('Concession hatayein? '+esc(r.name||r.admNo)+' −'+fmtMoney(r.amount)))return;
-  tbl('feeDisc',rows=>rows.filter(x=>x.id!==r.id));
+  delRow('feeDisc',r.id);
   undoPush('Concession removed',{type:'del',tab:'feeDisc',row:r});
   audit('DEL','feeDisc',r.admNo,'concession removed −₹'+r.amount+' '+(r.type||''));
   save();rerender();toast('Concession removed — Due added back','ok');
@@ -4620,13 +5041,13 @@ ACT.ctSave=el=>{
     undoPush('Concession type added',{type:'add',tab:'concTypes',id:row.id});
     audit('ADD','concTypes',name,'custom type created ('+ctype+' '+val+' • '+head+')');
   }
-  save();closeModal();rerender();toast('Concession type saved ✓ — ab Bulk apply + Collect Fee me dikhega','ok');
+  save();closeModal();rerender();toast('Concession type saved ✓ — it now appears in Bulk apply + Collect Fee','ok');
 };
 ACT.ctDel=el=>{
   if(!can('concTypes','d')&&!can('conc','d'))return toast('Permission denied','bad');
   const c=rowById(el.dataset.id,'concTypes');if(!c)return;
   if(!confirm('Concession type "'+c.name+'" delete?'))return;
-  tbl('concTypes',rows=>rows.filter(x=>x.id!==c.id));
+  delRow('concTypes',c.id);
   undoPush('Concession type deleted',{type:'del',tab:'concTypes',row:c});
   audit('DEL','concTypes',c.name,'type deleted');save();rerender();toast('Type deleted','ok');
 };
@@ -4650,6 +5071,33 @@ C('visitors','Visitor Book','🛎️','Front Office','visitors');
 M('gatePass','Gate Passes','🚪','Front Office',()=>scrGatePass());
 // Gate Pass — student/staff list se search-dropdown, visitor manual; issue → return with in-time
 function gpNowTime(){const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
+// Gate pass print (Round 24) — ek page par 2 copies: OFFICE COPY + PARENT'S / PERSON'S COPY (gate par dikhane ke liye)
+function gatePassHTML(g,lbl){
+  const stu=g.ptype==='Student'?tbl('students').find(x=>String(x.name)===String(g.name)&&String(x.class)===String(g.class)):null;
+  const contact=stu?pvVal('students','parentPhone',stu.parentPhone,stu):'';
+  const no=g.passNo||('GP-'+String(g.id||'').replace(/[^a-z0-9]/gi,'').slice(-6).toUpperCase());
+  return '<div class="prt-doc" style="border:1.5px solid #334155;border-radius:12px;padding:10px 14px;margin-bottom:12px">'+
+  '<div style="text-align:center;font-size:10px;font-weight:800;letter-spacing:2px;color:#64748b;margin-bottom:6px">✂ '+esc(lbl)+'</div>'+
+  '<div class="c">'+schoolHeaderHTML()+'</div><hr class="hr">'+
+  '<p class="c" style="margin:6px 0"><b style="letter-spacing:4px;font-size:16px">GATE PASS</b></p>'+
+  '<table><tr><th>Pass No</th><td><b>'+esc(no)+'</b></td><th>Date</th><td>'+esc(fmtDate(g.date))+'</td></tr>'+
+  '<tr><th>Person</th><td><b>'+esc(g.name)+'</b></td><th>Class / Dept</th><td>'+esc(g.class||'—')+'</td></tr>'+
+  '<tr><th>Pass For</th><td>'+esc(g.ptype||'—')+'</td><th>Contact</th><td>'+esc(contact||'—')+'</td></tr>'+
+  '<tr><th>Reason</th><td>'+esc(g.reason||'—')+'</td><th>Item Carried</th><td>'+esc(g.item||'—')+'</td></tr>'+
+  '<tr><th>Out Time</th><td><b>'+esc(g.outT||'—')+'</b></td><th>Return / In Time</th><td>'+esc(g.inT||'—')+'</td></tr></table>'+
+  '<p class="small" style="margin:7px 0 4px">Valid only for the date & time above. Ye pass gate / school campus par dikhana <b>zaroori</b> hai — Please present this pass at the gate.</p>'+
+  sigBlockHTML('gatePass',[{label:'Holder\u2019s Signature',staff:null}],'Issued By (Office)',[{label:'Gate In-Charge',staff:null}])+
+  '<p class="c small muted" style="margin-top:8px">Computer generated gate pass • '+esc(DB.meta.school.name)+' • Session '+esc(SESS())+'</p></div>';
+}
+function gpPrintDoc(g){
+  printHTML('Gate Pass — '+(g.passNo||g.name),
+    gatePassHTML(g,'OFFICE COPY')+'<div style="text-align:center;color:#94a3b8;margin:2px 0">— — — ✂ — — —</div>'+gatePassHTML(g,"PARENT'S / PERSON'S COPY"),
+    '@page{margin:9mm} .prt-doc{page-break-inside:avoid} body{padding:8px !important;font-size:12px}');
+}
+ACT.gpPrint=el=>{
+  const g=rowById(el.dataset.id,'gatePass');if(!g)return toast('Gate pass not found','bad');
+  gpPrintDoc(g);
+};
 function scrGatePass(){
   const stu=tbl('students').filter(s=>s.status==='Active');
   const stf=tbl('staff').filter(s=>s.status==='Active');
@@ -4682,7 +5130,7 @@ function scrGatePass(){
   $('#gpPtype').addEventListener('change',ptypeUI);ptypeUI();
   const draw=()=>{
     const q=($('#gpQ').value||'').toLowerCase();
-    $('#gpRows').innerHTML=rows.filter(g=>!q||JSON.stringify(g).toLowerCase().includes(q)).map(g=>'<tr><td class="small">'+esc(fmtDate(g.date))+'</td><td><b>'+esc(g.name)+'</b><div class="small muted">'+esc(g.class||'')+'</div></td><td class="small">'+esc(g.ptype||'—')+'</td><td class="small">'+esc(g.reason||'')+(g.item?' • '+esc(g.item):'')+'</td><td class="small">'+esc(g.outT||'')+' → '+(g.inT?esc(g.inT):'—')+'</td><td>'+(g.status==='Returned'?'<span class="badge b-ok">Returned</span>':g.status==='Rejected'?'<span class="badge b-mut">Rejected</span>':'<span class="badge b-info">Approved</span>')+'</td><td style="text-align:right">'+(can('gatePass','e')&&g.status==='Approved'?'<button class="btn btn-ghost btn-sm" data-act="gpRet" data-id="'+esc(g.id)+'">↩️ Returned</button>':'')+'</td></tr>').join('')||'<tr><td colspan="7"><div class="empty">No passes yet</div></td></tr>';
+    $('#gpRows').innerHTML=rows.filter(g=>!q||JSON.stringify(g).toLowerCase().includes(q)).map(g=>'<tr><td class="small">'+esc(fmtDate(g.date))+'</td><td><b>'+esc(g.name)+'</b><div class="small muted">'+esc(g.class||'')+'</div></td><td class="small">'+esc(g.ptype||'—')+'</td><td class="small">'+esc(g.reason||'')+(g.item?' • '+esc(g.item):'')+'</td><td class="small">'+esc(g.outT||'')+' → '+(g.inT?esc(g.inT):'—')+'</td><td>'+(g.status==='Returned'?'<span class="badge b-ok">Returned</span>':g.status==='Rejected'?'<span class="badge b-mut">Rejected</span>':'<span class="badge b-info">Approved</span>')+'</td><td style="text-align:right"><button class="act-b" title="Print pass — 1 page par 2 copies (office + person)" data-act="gpPrint" data-id="'+esc(g.id)+'">🖨️</button>'+(can('gatePass','e')&&g.status==='Approved'?'<button class="btn btn-ghost btn-sm" data-act="gpRet" data-id="'+esc(g.id)+'">↩️ Returned</button>':'')+'</td></tr>').join('')||'<tr><td colspan="7"><div class="empty">No passes yet</div></td></tr>';
   };
   $('#gpQ').addEventListener('input',draw);draw();
 }
@@ -4693,9 +5141,11 @@ ACT.gpAdd=()=>{
   if(t==='Student'){const s=tbl('students').find(x=>String(x.admNo)===String(w));if(!s)return toast('Select a student from the list (type in the search box)','bad');name=s.name;cls=s.class;}
   else if(t==='Staff'){const s=tbl('staff').find(x=>String(x.empId)===String(w));if(!s)return toast('Select a staff member','bad');name=s.name;cls='Staff';}
   else{name=w;if(!name)return toast('Enter the visitor name','bad');cls='Other';}
-  tbl('gatePass').unshift({id:uid('gp'),ses:SESS(),ptype:t,name:name,class:cls,reason:$('#gpReason').value.trim(),item:$('#gpItem').value.trim(),outT:$('#gpOut').value||gpNowTime(),date:today(),status:'Approved'});
-  audit('ADD','gatePass',name,'gate pass issued ('+t+') out '+($('#gpOut').value||gpNowTime()));
-  save();rerender();toast('Gate pass issued ✓','ok');
+  const row={id:uid('gp'),ses:SESS(),passNo:nextNo('GP'),ptype:t,name:name,class:cls,reason:$('#gpReason').value.trim(),item:$('#gpItem').value.trim(),outT:$('#gpOut').value||gpNowTime(),date:today(),status:'Approved'};
+  tbl('gatePass').unshift(row);
+  audit('ADD','gatePass',name,'gate pass issued ('+t+') '+row.passNo+' out '+row.outT);
+  save();rerender();toast('Gate pass issued ✓ — print khul raha hai (office + person copy)','ok');
+  gpPrintDoc(row); // pass banate hi print — 1 page par 2 copies (office + parent/person)
 };
 ACT.gpRet=el=>{
   if(!can('gatePass','e'))return toast('Permission denied','bad');
@@ -4931,7 +5381,7 @@ function infDash(){
   [['💊',issuesToday,'Issues Today'],['🛏️',restToday,'Rest Visits Today'],['📦',meds.length,'Medicines in Stock'],['⚠️',low.length,'Low / Out of Stock'],['⏰',exp.length,'Expiring / Expired']].map(k=>'<div class="kpi"><div class="kpi-ic" style="background:#6366f1">'+k[0]+'</div><div><div class="kpi-v">'+k[1]+'</div><div class="kpi-l">'+k[2]+'</div></div></div>').join('')+'</div>'+
   '<div class="g2 mt16"><div class="card"><div class="card-h"><b>⚡ Quick actions</b></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+
   '<button class="btn btn-pri" data-act="infGoIssue">💊 Issue Medicine</button><button class="btn btn-ghost" data-act="infGoStock">📦 Medicine Stock</button><button class="btn btn-ghost" data-act="infGoRest">🛏️ Rest Entry</button><button class="btn btn-ghost" data-act="infMedAdd">＋ Add Medicine</button>'+
-  '</div><p class="muted small mt8">ℹ️ <b>How stock works:</b> stock aata hai <b>Stock In</b> se (purchase/donation — qty, batch, expiry, supplier ke saath) aur jaata hai <b>Issue</b> se — issue save karte hi stock automatically deduct hota hai. Har movement <b>History</b> me record hota hai.</p></div>'+
+  '</div><p class="muted small mt8">ℹ️ <b>How stock works:</b> stock comes in via <b>Stock In</b> (purchase/donation — with qty, batch, expiry, supplier) and goes out via <b>Issue</b> — stock is deducted automatically the moment an issue is saved. Every movement is recorded in <b>History</b>.</p></div>'+
   '<div class="card"><div class="card-h"><b>🕐 Today\'s activity</b><span class="muted small">'+T+'</span></div>'+
   (movs.filter(x=>x.date===T).slice(0,8).map(x=>'<div class="feed-item"><div class="feed-ic" style="background:'+(x.type==='Issue'?'#fee2e2':'#dcfce7')+'">'+(x.type==='Issue'?'💊':'📥')+'</div><div style="flex:1"><b>'+esc(x.medName)+'</b> • '+x.qty+' '+(x.unit||'')+(x.person?' — '+esc(x.person):'')+'<div class="small muted">'+(x.type==='Issue'?esc(x.complaint||''):'Stock In • '+esc(x.supplier||''))+'</div></div></div>').join('')||'<div class="empty">No movement today</div>')+'</div></div>'+
   '<div class="g2 mt16"><div class="card"><div class="card-h"><b>⚠️ Low / Out of stock</b><span class="badge b-bad">'+low.length+'</span></div>'+
@@ -4946,7 +5396,7 @@ function infIssue(){
   const meds=tbl('infMeds');
   const stu=tbl('students').filter(s=>s.status==='Active'&&stuInMyCls(s));
   const stf=tbl('staff').filter(s=>s.status==='Active');
-  $('#infPane').innerHTML='<div class="note" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:10px 14px;margin-bottom:12px"><b>Medicine issued here is deducted from stock automatically.</b> Sirf rest (bina medicine) wale case <b>Rest Visits</b> me entry karo — dono records Reports me aate hain.</div>'+
+  $('#infPane').innerHTML='<div class="note" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:10px 14px;margin-bottom:12px"><b>Medicine issued here is deducted from stock automatically.</b> For rest-only cases (no medicine), record them under <b>Rest Visits</b> — both records appear in Reports.</div>'+
   '<div class="chipbar" style="margin-bottom:12px">'+['Student','Staff','Visitor & Parent'].map(t=>'<div class="chip'+(INF_G.pt===t?' on':'')+'" data-infpt="'+t+'">'+(t==='Student'?'🎓 ':'Staff'===t?'👩‍🏫 ':'👥 ')+t+'</div>').join('')+'</div>'+
   '<div class="card"><div class="card-h"><b>💊 Issue Medicine — '+INF_G.pt+'</b> <span class="small muted">— 🔍 type a name to search (e.g. "ami" finds all Amit)</span></div>'+(INF_G.pt!=='Visitor & Parent'?'<div class="f" style="margin-top:10px"><label>🔍 Quick search — '+(INF_G.pt==='Student'?'student':'staff')+' (filter by name)</label><input id="infQ" placeholder="ami / rah / gupta… the list filters as you type"></div>':'')+'<div class="frm" style="grid-template-columns:repeat(4,1fr);margin-top:10px">'+
   '<div class="f w2"><label>'+(INF_G.pt==='Student'?'Select Student':INF_G.pt==='Staff'?'Select Staff':'Visitor / Parent Name')+ (INF_G.pt==='Visitor & Parent'?'':' <span class="muted">(search)</span>')+'</label>'+
@@ -4982,8 +5432,8 @@ ACT.infGoIssue=()=>{INF_G.chip='issue';scrInfirmary();};
 ACT.infReturn=el=>{
   if(!can('infirmary','e'))return toast('Permission denied','bad');
   const mv=tbl('infMov').find(x=>x.id===el.dataset.id);if(!mv)return toast('Movement not found','bad');
-  if(mv.type!=='Issue')return toast('Sirf Issue movements return hote hain','bad');
-  if(mv._ret)return toast('Ye issue already return ho chuka hai','warn');
+  if(mv.type!=='Issue')return toast('Only Issue movements can be returned','bad');
+  if(mv._ret)return toast('This issue has already been returned','warn');
   const m=infMedById(mv.medId)||tbl('infMeds').find(x=>x.name===mv.medName);
   if(!m)return toast('Medicine not found — stock cannot be restored','bad');
   mv._ret=1;
@@ -5048,7 +5498,7 @@ function infStock(){
   '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Medicine</th><th>Category</th><th class="num">Available</th><th class="num">Min Level</th><th>Batch</th><th>Expiry</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody>'+
   (meds.map(m=>{const st=infMedStatus(m);return '<tr><td><b>'+esc(m.name)+'</b>'+(m.purpose?'<div class="small muted">'+esc(m.purpose)+'</div>':'')+'</td><td><span class="badge b-mut">'+esc(m.category||'—')+'</span></td><td class="num"><b>'+Number(m.qty||0)+'</b> '+(m.unit||'')+'</td><td class="num">'+Number(m.min||0)+'</td><td>'+esc(m.batch||'—')+'</td><td>'+fmtDate(m.expiry)+'</td><td>'+infExpiryBadge(st)+'</td>'+
   '<td><div class="rowact" style="justify-content:flex-end"><button class="act-b" title="＋ Stock In (purchase / donation)" data-act="infStockIn" data-id="'+esc(m.id)+'">📥</button><button class="act-b" title="History (movements)" data-act="infHist" data-id="'+esc(m.id)+'">🧾</button><button class="act-b" title="Edit" data-act="infMedEdit" data-id="'+esc(m.id)+'">✏️</button><button class="act-b del" title="Delete" data-act="infMedDel" data-id="'+esc(m.id)+'">🗑️</button></div></td></tr>';}).join('')||
-  '<tr><td colspan="8"><div class="empty"><div class="e-ic">💊</div>No medicines found — "＋ Add Medicine" se add karo</div></td></tr>')+'</tbody></table></div>';
+  '<tr><td colspan="8"><div class="empty"><div class="e-ic">💊</div>No medicines found — add one via "＋ Add Medicine"</div></td></tr>')+'</tbody></table></div>';
   $('#infQ').addEventListener('input',e=>{INF_G.q=e.target.value;clearTimeout(INF_G._t);INF_G._t=setTimeout(infStock,220);});
   $('#infCat').addEventListener('change',e=>{INF_G.cat=e.target.value;infStock();});
   $('#infSt').addEventListener('change',e=>{INF_G.st=e.target.value;infStock();});
@@ -5483,7 +5933,7 @@ ACT.liDo=()=>{
   if(!Number.isFinite(days)||days<1||days>365)return toast('Issue days must be 1–365','bad');
   // availability re-check at save time (two librarians issuing the last copy in parallel)
   const out=tbl('libIssue').filter(l=>l.accNo===acc&&l.status==='Issued').length;
-  if(b&&Number(b.copies)>0&&out>=Number(b.copies))return toast('No copy is currently available — sab copies issued hain','bad');
+  if(b&&Number(b.copies)>0&&out>=Number(b.copies))return toast('No copy is currently available — all copies are issued','bad');
   const d=new Date();d.setDate(d.getDate()+days);
   const row={id:uid('li'),ses:SESS(),accNo:acc,title:b?b.title:'',memberType:t,member:mem,memberName:memName||'',issueDate:today(),dueDate:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),returnDate:'',fine:0,status:'Issued'};
   undoPush('Library issue',{type:'add',tab:'libIssue',id:row.id});
@@ -5532,7 +5982,7 @@ ACT.liRetUI=el=>{
   body:'<div class="frm" style="grid-template-columns:1fr 1fr">'+
   '<div class="f"><label>Return date</label><input id="lrDate" type="date" value="'+today()+'"></div>'+
   '<div class="f"><label>Book condition</label><select id="lrCond"><option>Good</option><option>Damaged</option><option>Lost</option></select></div>'+
-  '<div class="f"><label>Fine (₹) — auto late '+(late>0?late+' din × ₹'+LIB_FINE_DAY:'0')+', edit kar sakte hain</label><input id="lrFine" type="number" min="0" value="'+suggest+'"></div>'+
+  '<div class="f"><label>Fine (₹) — auto late '+(late>0?late+' day(s) × ₹'+LIB_FINE_DAY:'0')+', editable</label><input id="lrFine" type="number" min="0" value="'+suggest+'"></div>'+
   '<div class="f"><label>Note</label><input id="lrNote" placeholder="optional"></div></div>'+
   '<p class="small muted mt8">For a Lost book the fine defaults to the book price ₹'+Number(b&&b.price||0)+' (editable). A student\'s fine syncs to the fee ledger (added to fee due); staff fines are recorded here only.</p>',
   footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="liRetGo" data-id="'+esc(l.id)+'">✅ Return book</button>',
@@ -5555,7 +6005,7 @@ ACT.liRetGo=el=>{
   }
   audit('EDIT','libIssue',l.id,'returned '+date+' • '+cond+(fine?' • fine ₹'+fine+(l.memberType==='Student'?' → finance sync':''):'')+($('#lrNote',ov)?' • '+$('#lrNote',ov).value:''));
   save();closeModal();rerender();
-  toast('Returned ✓'+(fine?' • fine ₹'+fine+(l.memberType==='Student'?' fee due me add (finance sync)':''):''),'ok');
+  toast('Returned ✓'+(fine?' • fine ₹'+fine+(l.memberType==='Student'?' added to the fee due (finance sync)':''):''),'ok');
 };
 ACT.liReUI=el=>{
   if(!can('libIssue','e'))return toast('Permission denied','bad');
@@ -5608,7 +6058,9 @@ defT('staff','Staff Master',[
   ['dob','Date of Birth','date',{req:1}],['doj','Date of Joining','date'],
   ['phone','Phone','tel',{pv:1}],['email','Email','email',{pv:1}],
   ['qualification','Qualification','text'],['subjects','Subjects','text'],['classes','My Classes (comma sep.)','text'],
-  ['photo','Staff Photo (JPG/PNG ≤ 100 KB)','photo'],['licNo','Driving License No (drivers)','text'],
+  ['photo','Staff Photo (JPG/PNG ≤ 100 KB)','photo'],
+  ['signature','Signature (JPG/PNG ≤ 100 KB)','photo',{hint:'Sign on white paper, photo upload karo — Report Card, Fee Receipt, Gate Pass par print hoga (System → Signatures me mapping)'}],
+  ['licNo','Driving License No (drivers)','text'],
   ['basic','Basic Salary','money',{pv:1}],['hra','HRA','money',{pv:1}],['da','DA','money',{pv:1}],['other','Other Allowance','money',{pv:1}],
   ['tdsPct','TDS %','num'],['pan','PAN','text',{pv:1}],['uan','UAN (PF)','text',{pv:1}],['esiNo','ESI No','text',{pv:1}],
   ['bank','Bank A/c','text',{pv:1}],['status','Status','sel',{o:['Active','Inactive','Resigned','Retired']}],
@@ -5633,12 +6085,12 @@ ACT.stuBulk=()=>{
   const ids=$$('.bulkCk').filter(c=>c.checked).map(c=>c.dataset.id);
   if(!ids.length)return toast('Select students first (checkbox)','bad');
   const sets={};
-  [['bulkCls','class','Class'],['bulkRoute','route','Transport Route'],['bulkStop','stop','Bus Stop'],['bulkPlan','feesPlan','Fee Plan'],['bulkStatus','status','Status']].forEach(([id,k,l])=>{
+  [['bulkCls','class','Class'],['bulkHouse','house','House'],['bulkCat','category','Category'],['bulkStatus','status','Status']].forEach(([id,k,l])=>{
     const el=document.getElementById(id);const v=el?el.value:'';
     if(v)sets[k]=[v,l];});
   if(!Object.keys(sets).length)return toast('Nothing set — every field is “— no change —”','bad');
   const parts=Object.keys(sets).map(k=>sets[k][1]+' → '+sets[k][0]).join(', ');
-  openModal({title:'⚡ Bulk update — '+ids.length+' students',body:'<p>These changes will apply:</p><ul style="padding-left:18px"><li>'+parts.split(', ').join('</li><li>')+'</li></ul>'+(sets.route||sets.stop?'<p class="small muted">Transport route/stop badalne par unka transport fee automatically update ho jayega.</p>':''),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="bulkGo">Confirm — apply to '+ids.length+'</button>',
+  openModal({title:'⚡ Bulk update — '+ids.length+' students',body:'<p>These changes will apply:</p><ul style="padding-left:18px"><li>'+parts.split(', ').join('</li><li>')+'</li></ul>'+(sets.route||sets.stop?'<p class="small muted">Changing the transport route/stop updates the transport fee automatically.</p>':''),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="bulkGo">Confirm — apply to '+ids.length+'</button>',
   onMount(ov){$('#bulkGo',ov).onclick=()=>{
     let n=0;ids.forEach(id=>{const s=rowById(id,'students');if(!s)return;Object.keys(sets).forEach(k=>{s[k]=sets[k][0];});n++;});
     audit('EDIT','students','','bulk update: '+n+' students — '+parts);
@@ -5685,12 +6137,30 @@ ACT.hsAssign=el=>{
   const h=rowById(el.dataset.id,'houses');if(!h)return;
   const list=tbl('students').filter(s=>s.status==='Active').sort((a,b)=>String(a.class).localeCompare(String(b.class))||String(a.name).localeCompare(String(b.name)));
   openModal({title:'👥 Bulk assign — '+esc(h.name)+' house',wide:true,
-    body:'<p class="small muted mb">Tick = add to this house. Untick = remove. Filter with the search box.</p>'+
-    '<div class="f"><label>Search</label><input id="haQ" placeholder="name / adm / class…"></div>'+
+    body:'<p class="small muted mb"><b>Class-wise assign:</b> class select karo → usi class ki students list aayegi → tick karo → ✅ Apply. Untick = remove. Search + select-all-shown bhi hai.</p>'+
+    '<div class="frm" style="grid-template-columns:1fr 1fr">'+
+    '<div class="f"><label>Class (class-wise list)</label><select id="haCls"><option value="">All classes</option>'+dy().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></div>'+
+    '<div class="f"><label>Search</label><input id="haQ" placeholder="name / adm / class…"></div></div>'+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px"><button class="btn btn-ghost btn-sm" id="haAll">✅ Select all shown</button><button class="btn btn-ghost btn-sm" id="haNone">⬜ Clear shown</button><span class="small muted" id="haCnt"></span></div>'+
     '<div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:8px" id="haList">'+
-    list.map(s=>'<label style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px dashed var(--line);cursor:pointer"><input type="checkbox" class="haCk" data-id="'+esc(s.id)+'"'+(s.house===h.name?' checked':'')+'> <b style="font-size:12.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(s.name)+' <span class="small muted">'+esc(s.admNo)+' • '+esc(s.class)+' • '+(s.house?esc(s.house):'no house')+'</span></b></label>').join('')+'</div>',
+    list.map(s=>'<label class="haRow" data-cls="'+esc(s.class)+'" style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px dashed var(--line);cursor:pointer"><input type="checkbox" class="haCk" data-id="'+esc(s.id)+'"'+(s.house===h.name?' checked':'')+'> <b style="font-size:12.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(s.name)+' <span class="small muted">'+esc(s.admNo)+' • '+esc(s.class)+' • '+(s.house?esc(s.house):'no house')+'</span></b></label>').join('')+'</div>',
     footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="hsAssignSave" data-id="'+esc(h.id)+'">✅ Apply</button>',
-    onMount(ov){$('#haQ',ov).addEventListener('input',()=>{const q=$('#haQ',ov).value.toLowerCase();$$('#haList label',ov).forEach(l=>{l.style.display=(l.textContent||'').toLowerCase().includes(q)?'':'none';});});}});
+    onMount(ov){
+      const applyF=()=>{
+        const cls=$('#haCls',ov).value,q=$('#haQ',ov).value.toLowerCase();
+        let shown=0,ticked=0;
+        $$('.haRow',ov).forEach(l=>{
+          const ok=(!cls||l.dataset.cls===cls)&&(!q||(l.textContent||'').toLowerCase().includes(q));
+          l.style.display=ok?'flex':'none';
+          if(ok){shown++;const c=$('.haCk',l);if(c&&c.checked)ticked++;}});
+        $('#haCnt',ov).textContent='Shown '+shown+' • ticked '+ticked;
+      };
+      $('#haCls',ov).addEventListener('change',applyF);
+      $('#haQ',ov).addEventListener('input',applyF);
+      $('#haAll',ov).onclick=()=>{$$('.haRow',ov).forEach(l=>{if(l.style.display!=='none'){const c=$('.haCk',l);if(c)c.checked=true;}});applyF();};
+      $('#haNone',ov).onclick=()=>{$$('.haRow',ov).forEach(l=>{if(l.style.display!=='none'){const c=$('.haCk',l);if(c)c.checked=false;}});applyF();};
+      applyF();
+    }});
 };
 ACT.hsAssignSave=el=>{
   if(!can('students','e'))return toast('Permission denied','bad');
@@ -5700,7 +6170,7 @@ ACT.hsAssignSave=el=>{
     if(c.checked){if(s.house!==h.name){s.house=h.name;set++;}}
     else if(s.house===h.name){s.house='';clr++;}});
   audit('EDIT','students',h.name,'bulk house assign: '+set+' added, '+clr+' removed');
-  save();closeModal();rerender();toast(set+' students ko house mila, '+clr+' hataye ✓','ok');
+  save();closeModal();rerender();toast(set+' students assigned to a house, '+clr+' cleared ✓','ok');
 };
 
 defT('parents','Parents & Guardians',[['name','Parent Name','text',{req:1}],['relation','Relation','sel',{o:['Father','Mother','Guardian']}],['phone','Phone','tel',{pv:1}],['occupation','Occupation','text'],['children','Children (Adm No)','text'],['address','Address','text']]);
@@ -6024,7 +6494,7 @@ function scrPayrollRun(){
 };
 
 ACT.prCompute=()=>{
-  if(!can('payrollRun','a'))return toast('Permission denied — Payroll admin ke paas hai','bad');
+  if(!can('payrollRun','a'))return toast('Permission denied — Payroll is available to Admin only','bad');
   const m=$('#prM').value;if(!m)return toast('Choose month','bad');
   const existing=tbl('payroll').filter(r=>inSession(r)&&r.month===m);
   if(existing.length){renderPR(m,existing,false);return;}
@@ -6248,7 +6718,7 @@ function GD(id,name,icon,grp,cfg){cfg=Object.assign({title:icon+' '+name},cfg);M
 
 
 /* ---------- dashboard screens (GD) ---------- */
-const FEE_AUDIT_CFG={title:'Fee Data Audit',sub:'Collections ki integrity checks — central database se',kpis:[
+const FEE_AUDIT_CFG={title:'Fee Data Audit',sub:'Integrity checks on collections — straight from the central database',kpis:[
   {i:'🧾',c:'#6366f1',v:()=>String(tbl('feeColl').length),l:'Total Receipts'},
   {i:'💰',c:'#10b981',v:()=>fmtMoney(tbl('feeColl').reduce((a,c)=>a+Number(c.amount||0),0)),l:'Total Collected'},
   {i:'🎁',c:'#8b5cf6',v:()=>String(tbl('feeDisc').length),l:'Discounts Given'},
@@ -6277,12 +6747,13 @@ async function schRenderList(){
   '<td class="num">'+Number(s.students||0)+'</td><td class="num">'+Number(s.users||0)+'</td><td class="num">v'+esc(s.revision||0)+'</td>'+
   '<td>'+(s.status==='on'?'<span class="badge b-ok">Active</span>':'<span class="badge b-mut">Disabled</span>')+'</td>'+
   '<td><div style="display:flex;gap:6px;flex-wrap:wrap">'+
+  '<button class="btn btn-ghost btn-sm" data-act="schIdent" data-key="'+esc(s.key)+'" data-name="'+esc(s.name)+'">✏️ Name &amp; Logo</button>'+
   '<button class="btn btn-ghost btn-sm" data-act="schSync" data-key="'+esc(s.key)+'">🔄 Student logins</button>'+
   '<button class="btn btn-ghost btn-sm" data-act="schPass" data-key="'+esc(s.key)+'">🔑 Admin password</button>'+
   '<button class="btn btn-ghost btn-sm" data-act="schToggle" data-key="'+esc(s.key)+'">'+(s.status==='on'?'⏸ Disable':'▶ Enable')+'</button>'+
   (s.key==='school_erp_offline_v1'?'':'<button class="btn btn-ghost btn-sm" style="color:#b91c1c" data-act="schDel" data-key="'+esc(s.key)+'" data-name="'+esc(s.name)+'">🗑️ Delete</button>')+
   '</div></td></tr>').join('');
-  el.innerHTML='<div class="card"><div class="card-h"><b>'+d.schools.length+' schools</b><span class="muted small">Student login rule: ID = Password = Admission No. (unique ID)</span></div>'+
+  el.innerHTML='<div class="card"><div class="card-h"><b>'+d.schools.length+' schools</b><span class="muted small">Student login rule: ID = Password = Admission No. (unique ID) • 🏫 naam/logo sirf yahan se (Super Admin hi change kar sakta hai)</span></div>'+
   '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>School</th><th>Admin ID</th><th class="num">Students</th><th class="num">User accounts</th><th class="num">Data rev</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'+
   '<p class="small muted mt8">🔒 Super Admin password: change from the profile menu (your own password). A school admin\'s password resets with 🔑 — the admin sets a new one at next login.</p>';
 }
@@ -6292,7 +6763,7 @@ ACT.schNew=()=>{
   openModal({title:'＋ New School',body:'<div class="frm">'+
     '<div class="f"><label>School name</label><input id="nsName" placeholder="e.g. Sunrise Public School"></div>'+
     '<div class="f"><label>Admin username (for the school admin)</label><input id="nsAdmin" placeholder="e.g. admin.sunrise"></div>'+
-    '<div class="f"><label>Admin password (min 8 chars)</label><input id="nsPass" type="text" placeholder="School admin ko de den"></div>'+
+    '<div class="f"><label>Admin password (min 8 chars)</label><input id="nsPass" type="text" placeholder="Share with the school admin"></div>'+
     '</div><p class="small muted mt8">A new school is created with sample data (classes, fee plans, demo students) so it is usable instantly — remove sample users from the Users module. Student logins are auto-created from Admission No.</p>',
     footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="schCreate">Create school</button>',
     onMount(ov){setTimeout(()=>$('#nsName',ov).focus(),60);}
@@ -6316,6 +6787,40 @@ ACT.schPass=el=>{
     footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-ok" data-act="schPassDo" data-key="'+esc(key)+'">Reset password</button>',
     onMount(ov){setTimeout(()=>$('#spPass',ov).focus(),60);}
   });
+};
+
+// Round 25 — school naam + logo SIRF Super Admin badal sakta hai (school ke andar dono fields locked hain).
+// Change turant us school ke har login screen, header, receipt aur report card me dikhne lagega.
+let _schLogo=''; // '' = logo unchanged; dataURL = new logo (schIdent modal se bharta hai)
+ACT.schIdent=el=>{
+  if(ME.role!=='super')return toast('Super Admin only','bad');
+  const key=el.dataset.key,curName=el.dataset.name||'';
+  _schLogo='';
+  openModal({title:'🏫 School identity — naam & logo',wide:true,
+    body:'<div class="frm"><div class="f"><label>School name</label><input id="idName" maxlength="120" value="'+esc(curName)+'"><p class="hint">Header, login screen, receipts, report cards — har jagah ye naam jayega.</p></div>'+
+    '<div class="f"><label>School logo (optional — PNG/JPG/SVG ≤ 60 KB)</label><input type="file" id="idLogo" accept="image/png,image/jpeg,image/svg+xml"><p class="hint" id="idLogoHint">Naya logo choose na karo to purana logo waisa hi rahega.</p></div></div>'+
+    '<p class="small muted mt8">🔒 Ye kaam sirf Super Admin kar sakta hai — school admin ka School Settings me name/logo locked rehta hai.</p>',
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="schIdentDo" data-key="'+esc(key)+'">💾 Save identity</button>',
+    onMount(ov){setTimeout(()=>$('#idName',ov).focus(),60);
+      $('#idLogo',ov).addEventListener('change',()=>{
+        const f=$('#idLogo',ov).files&&$('#idLogo',ov).files[0];if(!f)return;
+        if(!/^image\/(png|jpeg|svg\+xml)$/.test(f.type))return toast('PNG, JPG or SVG only','bad');
+        if(f.size>60000)return toast('Logo must be under 60 KB','bad');
+        const r=new FileReader();r.onload=()=>{_schLogo=String(r.result);$('#idLogoHint',ov).textContent='✓ Logo ready ('+Math.round(f.size/1024)+' KB) — Save identity dabao';};r.readAsDataURL(f);
+      });}
+  });
+};
+
+ACT.schIdentDo=async el=>{
+  if(ME.role!=='super')return toast('Super Admin only','bad');
+  const name=$('#idName')?$('#idName').value.trim():'';
+  if(!name)return toast('School name required','bad');
+  const body={name:name};
+  if(_schLogo)body.logoImg=_schLogo;
+  try{
+    const r=await ERP.backend.setSchoolIdentity(el.dataset.key,body);
+    _schLogo='';closeModal();toast('School identity saved ✓ — '+r.name,'ok');schRenderList();
+  }catch(e){toast(e.message,'bad');}
 };
 
 ACT.schPassDo=async el=>{
@@ -6389,7 +6894,7 @@ function pbRecs(){
 function scrPhotoBooth(){
   const dyx=dy();
   const chip=(on,label,k)=>'<div class="chip'+(on?' on':'')+'" data-pbtab="'+k+'">'+label+'</div>';
-  $('#main').innerHTML='<div class="page-h"><div><h1>📸 Photos — click to update</h1><div class="sub">Students + Staff ke BADE photos • class-wise • kisi bhi photo par click → upload</div></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>📸 Photos — click to update</h1><div class="sub">Large photos of Students + Staff • class-wise • click any photo to upload</div></div></div>'+
   '<div class="chipbar">'+chip(PB.kind==='students','🎓 Students','students')+chip(PB.kind==='staff','👩‍🏫 Staff','staff')+'</div>'+
   (PB.kind==='students'?'<div class="chipbar" style="margin-top:8px">'+chip(!PB.cls,'All classes','')+dyx.map(c=>chip(PB.cls===c,esc(c),c)).join('')+'</div>':'')+
   '<div class="toolbar" style="margin-top:8px"><input class="q" id="pbQ" placeholder="Search name / adm / emp…" value="'+esc(PB.q)+'"></div>'+
@@ -6419,7 +6924,7 @@ function pbOpen(key){
     onMount(ov){$('#pbFile',ov).addEventListener('change',()=>{
       const f=$('#pbFile',ov).files&&$('#pbFile',ov).files[0];if(!f)return;
       if(!/^image\/(png|jpe?g)$/.test(f.type))return toast('Only JPG/PNG photos are allowed','bad');
-      if(f.size>100*1024)return toast('Photo '+(f.size/1024).toFixed(0)+' KB hai — max 100 KB','bad');
+      if(f.size>100*1024)return toast('Photo is '+(f.size/1024).toFixed(0)+' KB — the maximum is 100 KB','bad');
       const rd=new FileReader();rd.onload=()=>{_pb.data=rd.result;$('#pbPrev',ov).innerHTML='<img src="'+_pb.data+'" style="width:160px;height:160px;border-radius:50%;object-fit:cover">';const b=$('#pbSaveBtn',ov);if(b)b.disabled=false;};rd.readAsDataURL(f);
     });}});
 }
@@ -6428,7 +6933,7 @@ ACT.pbSave=()=>{
   if(!r||!_pb.data)return toast('Choose a photo first','bad');
   r.photo=_pb.data;
   audit('EDIT',_pb.kind==='staff'?'staff':'students',r.name||r.admNo||r.empId,'photo updated (photo booth)');
-  save();closeModal();rerender();toast('Photo save ✓ — har jagah sync','ok');
+  save();closeModal();rerender();toast('Photo saved ✓ — synced everywhere','ok');
 };
 ACT.pbClear=el=>{
   const kind=el.dataset.kind,id=el.dataset.id;
@@ -6490,13 +6995,13 @@ function chatAnswer(q){
   }
   if(has('strength')||has('students')||has('count')){const c={};tbl('students').filter(s=>s.status==='Active').forEach(s=>{c[s.class]=(c[s.class]||0)+1;});return 'Active students: '+Object.values(c).reduce((a,b)=>a+b,0)+'\n'+Object.keys(c).sort().map(k=>k+': '+c[k]).join(' • ');}
   if(has('staff')||has('teacher'))return 'Staff: '+tbl('staff').filter(s=>s.status==='Active').length+' active. Teachers: '+tbl('staff').filter(s=>/Teacher|Coach|Principal/.test(s.desig||'')).length+'. The full record is in Staff Master.';
-  if(has('library')||has('book')){const iss=tbl('libIssue');return 'Books: '+tbl('books').length+' titles • '+iss.filter(x=>x.status==='Issued').length+' issued abhi • '+iss.filter(x=>x.status==='Issued'&&x.dueDate<today()).length+' overdue.';}
-  if(has('wallet')||has('balance')||has('canteen')){if(ME.role==='student')return 'Your wallet balance: '+fmtMoney(walletBal(ME.linkId))+'.';const tot=tbl('students').reduce((a,s)=>a+walletBal(s.admNo),0);return 'Students wallet total: '+fmtMoney(tot)+'. Wallet Accounts me per-student balance hai.';}
+  if(has('library')||has('book')){const iss=tbl('libIssue');return 'Books: '+tbl('books').length+' titles • '+iss.filter(x=>x.status==='Issued').length+' currently issued • '+iss.filter(x=>x.status==='Issued'&&x.dueDate<today()).length+' overdue.';}
+  if(has('wallet')||has('balance')||has('canteen')){if(ME.role==='student')return 'Your wallet balance: '+fmtMoney(walletBal(ME.linkId))+'.';const tot=tbl('students').reduce((a,s)=>a+walletBal(s.admNo),0);return 'Students wallet total: '+fmtMoney(tot)+'. Per-student balances are in Wallet Accounts.';}
   if(has('bus')||has('transport')||has('route'))return tbl('routes').map(r=>r.name+' — '+tbl('students').filter(s=>s.route===r.name).length+' students, fee '+fmtMoney(r.fee)).join('\n');
-  if(has('homework')||has('hw')){if(ME.role==='student'){const hw=tbl('hw').filter(h=>h.class===(rowById(ME.linkId,'students')||{}).class&&h.status==='Open');return hw.length?hw.map(h=>h.subject+': due '+fmtDate(h.due)).join('\n'):'No open homework 🎉';}return 'Homework module me '+tbl('hw').filter(h=>h.status==='Open').length+' open.';}
+  if(has('homework')||has('hw')){if(ME.role==='student'){const hw=tbl('hw').filter(h=>h.class===(rowById(ME.linkId,'students')||{}).class&&h.status==='Open');return hw.length?hw.map(h=>h.subject+': due '+fmtDate(h.due)).join('\n'):'No open homework 🎉';}return 'Homework module: '+tbl('hw').filter(h=>h.status==='Open').length+' open.';}
   if(has('notice')||has('news'))return tbl('notices').slice(0,3).map(n=>'📢 '+n.title+' ('+fmtDate(n.date)+')').join('\n');
   if(has('exam')||has('marks')||has('result')){if(ME.role==='student'){const mk=stuMarksOf(ME.linkId);if(!mk.length)return 'Marks are not published yet.';const pct=Math.round(mk.reduce((a,x)=>a+Number(x.marks||0),0)*100/(mk.length*100));return 'Your latest average: '+pct+'% ('+gradeOf(pct)+'). '+mk.length+' subjects.';}return 'Exams: '+tbl('exams').map(e=>e.name+' ('+e.status+')').join(', ')+'. See Marks Entry & Report Cards.';}
-  if(has('module')||has('kya')||has('feature'))return 'Total '+MODS.length+' modules, '+GROUP_ORDER.length+' groups me. Top-right 9-square launcher se kholo. Har module me Excel import/export hai.';
+  if(has('module')||has('kya')||has('feature'))return 'Total '+MODS.length+' modules in '+GROUP_ORDER.length+' groups. Open them from the 9-square launcher at the top right. Every module has Excel import/export.';
   if(has('payroll')||has('salary')){const m=[...new Set(tbl('payroll').map(r=>r.month))].pop();const rows=tbl('payroll').filter(r=>r.month===m);return rows.length?'Last payroll '+m+': '+rows.length+' staff, net '+fmtMoney(rows.reduce((a,r)=>a+Number(r.net),0))+'.':'Payroll is not committed yet.';}
   return 'Did not get that 🤔 Try: "fees due class 6", "today\'s attendance", "student strength", "library status", "wallet balance", "payroll".\nI answer only from school data — nothing leaves the app.';
 };
@@ -6549,6 +7054,9 @@ M('backup','Backup & Restore','💾','System & Security',()=>scrBackup());
 
 M('settings','School Settings','⚙️','System & Security',()=>scrSettings());
 
+// Round 25 — Signatures: staff signature upload + kis document par kiska signature print hoga
+M('sigSet','Signatures','✍️','System & Security',()=>scrSignatures());
+
 M('profile','My Profile','👤','System & Security',()=>scrProfile());
 
 
@@ -6594,6 +7102,7 @@ function staff360(id){
   let html='<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span class="pav" style="width:46px;height:46px;font-size:16px;background:'+avaColor(s.name)+'">'+initials(s.name)+'</span><div><b style="font-size:16px">'+esc(s.name)+'</b><div class="muted small">'+esc(s.empId)+' • '+esc(s.desig)+' • '+esc(s.dept||'')+'</div></div>'+(canE?'<button class="btn btn-pri btn-sm" style="margin-left:auto" data-act="editMaster" data-tab="staff" data-id="'+esc(s.id)+'">✏️ Edit in Master</button>':'')+'</div>';
   html+=sec('👤 Profile — central staff record','<div class="kv">'+
     [['Phone',pvVal('staff','phone',s.phone,s)],['Email',pvVal('staff','email',s.email,s)],['Qualification',s.qualification],['Subjects',s.subjects],['My Classes',s.classes||'—'],['Joined',fmtDate(s.doj)],['PAN',pvVal('staff','pan',s.pan,s)],['UAN',pvVal('staff','uan',s.uan,s)],['ESI',pvVal('staff','esiNo',s.esiNo,s)],['Bank',pvVal('staff','bank',s.bank,s)],['Status',s.status],['Address',s.address]].map(x=>'<div><span>'+x[0]+'</span><b>'+esc(x[1]==null||x[1]===''?'—':String(x[1]))+'</b></div>').join('')+'</div>');
+  html+=sec('✍️ Signature','<div style="display:flex;gap:14px;align-items:center">'+(s.signature?'<img src="'+esc(s.signature)+'" alt="signature" style="height:44px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px"><span class="small muted">Documents par print hota hai (System → Signatures me mapping)</span>':'<span class="small muted">No signature uploaded — Staff Master → Signature field se upload karo (System → Signatures me bhi milta hai)</span>')+(canE&&!s.signature?'<button class="btn btn-ghost btn-sm" data-act="sigUp" data-id="'+esc(s.id)+'">✍️ Upload</button>':'')+'</div>');
   html+=sec('💰 Salary Structure','<div class="kv" style="grid-template-columns:repeat(4,1fr)">'+[['Basic',s.basic],['HRA',s.hra],['DA',s.da],['Other',s.other]].map(x=>'<div><span>'+x[0]+'</span><b>'+(showMoney?fmtMoney(x[1]):'••••')+'</b></div>').join('')+'</div>');
   html+=sec('🗓️ Attendance',att.length?'<div class="kv" style="grid-template-columns:repeat(2,1fr)"><div><span>Present</span><b>'+p+' days</b></div><div><span>Absent</span><b>'+(att.length-p)+' days</b></div></div>':'<p class="muted small">No records</p>');
   html+=sec('💼 Payslips',miniTable([[x=>x.month,'Month'],[x=>fmtMoney(x.gross),'Gross'],[x=>fmtMoney(x.net),'Net'],[x=>x.status,'Status']],showMoney?pr:pr.map(r=>Object.assign({},r,{gross:'•••',net:'•••'}))));
@@ -6621,7 +7130,7 @@ function scrUsers(){
 };
 
 ACT.usAdd=()=>{
-  openModal({title:'＋ Add user',wide:true,body:'<div class="frm"><div class="f"><label>Role</label><select id="nuRole"><option value="teacher">Teacher</option><option value="student">Student</option><option value="admin">Admin</option></select></div><div class="f"><label>Username</label><input id="nuU" autocomplete="off"></div><div class="f"><label>Full name</label><input id="nuName"></div><div class="f"><label>Temporary password</label><input id="nuP" type="password" autocomplete="new-password"><p class="hint" id="nuHint"></p></div><div class="f w2" id="nuLinkF" style="display:none"><label>Link to master record</label><select id="nuLink"></select><p class="hint">Student / staff login: ek record. Parent login: multiple children select kar sakte hain (Ctrl/Shift).</p></div></div>',
+  openModal({title:'＋ Add user',wide:true,body:'<div class="frm"><div class="f"><label>Role</label><select id="nuRole"><option value="teacher">Teacher</option><option value="student">Student</option><option value="admin">Admin</option></select></div><div class="f"><label>Username</label><input id="nuU" autocomplete="off"></div><div class="f"><label>Full name</label><input id="nuName"></div><div class="f"><label>Temporary password</label><input id="nuP" type="password" autocomplete="new-password"><p class="hint" id="nuHint"></p></div><div class="f w2" id="nuLinkF" style="display:none"><label>Link to master record</label><select id="nuLink"></select><p class="hint">Student / staff login: one record. Parent login: multiple children can be selected (Ctrl/Shift).</p></div></div>',
   footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="usSaveNew">Create user</button>',
   onMount(ov){
     const upd=()=>{
@@ -6661,7 +7170,7 @@ ACT.usReset=el=>{
 ACT.usResetDo=async el=>{
   const u=DB.users.find(x=>x.id===el.dataset.id);
   const pw=$('#rpP').value;const err=pwPolicyOK(pw,u.role);if(err)return toast(err,'bad');
-  try{await flush();await ERP.backend.setPassword({userId:u.id,password:pw,force:$('#rpForce').checked});await refreshFromServer();closeModal();rerender();toast('Password reset — user ko next login par change karna hoga','ok');}
+  try{await flush();await ERP.backend.setPassword({userId:u.id,password:pw,force:$('#rpForce').checked});await refreshFromServer();closeModal();rerender();toast('Password reset — the user must change it at next login','ok');}
   catch(e){accountError(e);}
 };
 
@@ -6757,7 +7266,7 @@ function scrPerm(){
       if(!DB.perms[role][m])DB.perms[role][m]={};
       DB.perms[role][m][a]=b.classList.contains('on')?1:0;
     });
-    audit('EDIT','perm',role,'permission matrix updated');save();toast('Permission matrix saved ✓ — '+role+' ko abhi se naya access milega','ok');
+    audit('EDIT','perm',role,'permission matrix updated');save();toast('Permission matrix saved ✓ — '+role+' gets the new access immediately','ok');
   };
   ACT.pmReset=()=>{
     MODS.forEach(m=>{
@@ -6785,8 +7294,8 @@ function renderSecurityCenter(){
   const secFields=[['pwdMin','Password min length','num'],['pwdComplex','Password needs letter + number','chk'],['maxAtt','Failed attempts before lock','num'],['lockMin','Lock duration (minutes)','num'],['idleLock','Auto screen-lock (min, 0=off)','num'],['otp','One-time password (OTP) at sign-in','chk'],['exportOK','Allow Excel/CSV export','chk']];
   const render=()=>{
     const S=DB.security[role]||{};
-    let html='<div class="page-h"><div><h1>🛡️ Security & Privacy Center</h1><div class="sub">Har role ka alag panel — policies + field-level privacy, fully customizable</div></div></div>';
-    html+='<div class="deploy-banner">Sign-in lockout aur OTP platform level par enforce hote hain: '+esc(String(S.maxAtt||5))+' galat attempts → '+esc(String(S.lockMin||15))+' min lock; OTP har login par 2 minute valid, single-use. Passwords kam se kam '+esc(String(S.pwdMin||12))+' characters.</div>';
+    let html='<div class="page-h"><div><h1>🛡️ Security & Privacy Center</h1><div class="sub">A separate panel per role — policies + field-level privacy, fully customizable</div></div></div>';
+    html+='<div class="deploy-banner">Sign-in lockout and OTP are enforced at platform level: '+esc(String(S.maxAtt||5))+' wrong attempts → '+esc(String(S.lockMin||15))+' min lock; OTP is valid for 2 minutes per login and is single-use. Passwords need at least '+esc(String(S.pwdMin||12))+' characters.</div>';
     if(admin)html+='<div class="chipbar">'+roles.map(r=>'<div class="chip'+(r===role?' on':'')+'" data-secrole="'+r+'">'+labels[r]+'</div>').join('')+'</div>';
     html+='<div class="g2"><div class="card"><div class="card-h"><b>🔐 Security policy — '+role.toUpperCase()+(admin?'':' (admin manages)')+'</b></div><div class="frm">'+
       secFields.map(f=>fieldHtml('_sec',{k:f[0],l:f[1],t:f[2]},f[2]==='chk'?(S[f[0]]?'Yes':'No'):(S[f[0]]==null?'':S[f[0]]))).join('')+
@@ -6848,7 +7357,7 @@ ACT.cpSave=async ()=>{
 // ================= AUDIT TRAIL =================
 function scrAudit(){
   const rows=DB.audit;
-  $('#main').innerHTML='<div class="page-h"><div><h1>🕵️ Audit Trail</h1><div class="sub">Har add/edit/delete/import/login ka record — tamper-proof history</div></div><div style="display:flex;gap:8px"><button class="btn btn-ghost" data-act="audExport">📤 Export</button>'+(ME.role==='admin'?'<button class="btn btn-bad" data-act="audClear">Clear log</button>':'')+'</div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🕵️ Audit Trail</h1><div class="sub">A record of every add/edit/delete/import/login — tamper-proof history</div></div><div style="display:flex;gap:8px"><button class="btn btn-ghost" data-act="audExport">📤 Export</button>'+(ME.role==='admin'?'<button class="btn btn-bad" data-act="audClear">Clear log</button>':'')+'</div></div>'+
   '<div class="toolbar"><input class="q" id="auQ" placeholder="Search user / table / action…"></div>'+
   '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Module</th><th>Record</th><th>Detail</th></tr></thead><tbody id="auBody"></tbody></table></div>';
   const load=()=>{
@@ -6929,17 +7438,17 @@ ACT.ihImport=()=>{
 // ================= BACKUP =================
 function scrBackup(){
   const admin=ME.role==='admin';
-  if(!admin){$('#main').innerHTML='<div class="empty"><div class="e-ic">🔐</div><b>Master only</b><p class="small">Backup aur restore sirf Admin kar sakta hai.</p></div>';return;}
+  if(!admin){$('#main').innerHTML='<div class="empty"><div class="e-ic">🔐</div><b>Master only</b><p class="small">Backup and restore are available to Admin only.</p></div>';return;}
   const size=JSON.stringify(DB).length;
   const rowsN=Object.keys(DB.tables).reduce((a,t)=>a+DB.tables[t].length,0);
   $('#main').innerHTML='<div class="page-h"><div><h1>💾 Backup & Restore</h1><div class="sub">One-click download • validated restore with automatic pre-restore copy • Master only</div></div><button class="btn btn-pri" data-act="bkDownload">⬇️ Download backup JSON</button></div>'+
   (publicInfo.demo?'<div class="deploy-banner">TEST ENVIRONMENT · The backup file contains sample data. Store real school data encrypted (BitLocker / 7-Zip) only.</div>':'')+
   '<div class="g3"><div class="card"><div class="kpi-ic" style="background:#6366f1">💾</div><h3>Download backup</h3><p class="small muted mb">Students, fees, attendance — the entire database in one JSON file. Passwords are never included in backups.</p><button class="btn btn-pri" data-act="bkDownload">⬇️ Download</button></div>'+
-  '<div class="card"><div class="kpi-ic" style="background:#10b981">♻️</div><h3>Restore</h3><p class="small muted mb">Backup file choose karo → validate → confirm. Restore se pehle current data ki copy automatic ban jati hai.</p><input type="file" id="bkFile" accept=".json" class="small"></div>'+
+  '<div class="card"><div class="kpi-ic" style="background:#10b981">♻️</div><h3>Restore</h3><p class="small muted mb">Choose a backup file → validate → confirm. A copy of the current data is saved automatically before the restore.</p><input type="file" id="bkFile" accept=".json" class="small"></div>'+
   '<div class="card"><div class="kpi-ic" style="background:#ef4444">↩️</div><h3>Undo last restore</h3><p class="small muted mb">Restored the wrong file? Reload the pre-restore copy (last 3 copies kept).</p><button class="btn btn-warn" data-act="bkUndoRestore">Undo last restore</button></div></div>'+
   (publicInfo.demo?'<div class="card mt16"><div class="card-h"><b>🔄 Reset demo data</b></div><p class="small muted mb">Delete the browser\'s test data and restart from the embedded sample data (demo mode only).</p><button class="btn btn-bad" data-act="bkReset">Reset to demo</button></div>':'')+
   '<div class="card mt16"><div class="card-h"><b>Storage health</b></div><div class="kv" style="grid-template-columns:repeat(4,1fr)"><div><span>Data size</span><b>'+(size/1024).toFixed(1)+' KB</b></div><div><span>Total records</span><b>'+fmtNum(rowsN)+'</b></div><div><span>Modules</span><b>'+MODS.length+'</b></div><div><span>Revision</span><b>v'+serverRevision+'</b></div></div>'+
-  '<div class="prog mt8"><i style="width:'+clamp(size/5242880*100,2,100)+'%"></i></div><p class="small muted mt8">Browser storage limit ~5 MB • abhi '+(size/5242880*100).toFixed(1)+'% used</p></div>';
+  '<div class="prog mt8"><i style="width:'+clamp(size/5242880*100,2,100)+'%"></i></div><p class="small muted mt8">Browser storage limit ~5 MB • currently '+(size/5242880*100).toFixed(1)+'% used</p></div>';
   $('#bkFile').addEventListener('change',e=>{
     const f=e.target.files[0];if(!f)return;
     if(f.size>10000000)return toast('Backup file is larger than 10 MB','bad');
@@ -6964,10 +7473,10 @@ function scrSettings(){
   $('#main').innerHTML='<div class="page-h"><div><h1>⚙️ School Settings</h1><div class="sub">School profile + sessions + Student ID pattern — every screen, receipt and report card takes its data from here</div></div><button class="btn btn-pri" data-act="stSave">💾 Save settings</button></div>'+
   '<div class="g2"><div class="card"><div class="card-h"><b>🏫 School profile</b></div><div class="frm">'+
   [['name','School Name'],['affNo','Affiliation No.'],['board','Board'],['addr','Address (w2)','txt'],['city','City'],['pin','PIN Code'],['phone','Phone'],['email','Email'],['principal','Principal'],['udise','UDISE Code'],['logo','Logo letter (1 char)']].map(f=>fieldHtml('_set',{k:f[0],l:f[1],t:f[2]||'text'},s[f[0]])).join('')+'</div>'+
-  '<div class="hr"></div><div class="card-h"><b>🖼️ School logo (prints on fee receipt & report card)</b></div><div style="display:flex;gap:14px;align-items:center"><div id="logoPrev" style="width:64px;height:64px;border-radius:12px;background:var(--dark);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;overflow:hidden;flex:none">'+(s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="logo" style="width:100%;height:100%;object-fit:contain;background:#fff">':esc(s.logo||'S'))+'</div><div><input type="file" id="setLogo" accept="image/png,image/jpeg,image/svg+xml" class="small"><p class="hint">PNG/JPG/SVG, 64×64 se 512×512, max 60 KB. File choose karte hi preview; Save settings dabane par store hota hai.</p>'+(s.logoImg?'<button class="btn btn-ghost btn-sm mt8" data-act="stLogoClear">Remove image</button>':'')+'</div></div>'+
+  '<div class="hr"></div><div class="card-h"><b>🖼️ School logo (prints on fee receipt & report card)</b></div><div style="display:flex;gap:14px;align-items:center"><div id="logoPrev" style="width:64px;height:64px;border-radius:12px;background:var(--dark);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;overflow:hidden;flex:none">'+(s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="logo" style="width:100%;height:100%;object-fit:contain;background:#fff">':esc(s.logo||'S'))+'</div><div><input type="file" id="setLogo" accept="image/png,image/jpeg,image/svg+xml" class="small"><p class="hint">PNG/JPG/SVG, from 64×64 to 512×512, max 60 KB. The preview appears as soon as a file is chosen; it is stored on Save settings.</p>'+(s.logoImg?'<button class="btn btn-ghost btn-sm mt8" data-act="stLogoClear">Remove image</button>':'')+'</div></div>'+
   '<div class="hr"></div><div class="card-h"><b>🆔 Student & Staff ID pattern (auto-generate)</b></div>'+
   '<div class="frm"><div class="f"><label>Student ID prefix</label><input name="admPrefix" value="'+esc(DB.meta.admPrefix||'ADM')+'"><p class="hint">Example next ID: <b>'+esc(nextIdSample)+'</b> (sequence khud-ba-khud last number se aage badhega)</p></div>'+
-  '<div class="f"><label>Include session year in ID?</label><select name="admYear"><option value="Yes"'+(DB.meta.admYear?' selected':'')+'>Yes</option><option value="No"'+(!DB.meta.admYear?' selected':'')+'>No</option></select><p class="hint">Yes karne par: '+esc(DB.meta.admPrefix||'ADM')+String(SESS()).slice(2,4)+'0101 jaisa ID banega</p></div>'+
+  '<div class="f"><label>Include session year in ID?</label><select name="admYear"><option value="Yes"'+(DB.meta.admYear?' selected':'')+'>Yes</option><option value="No"'+(!DB.meta.admYear?' selected':'')+'>No</option></select><p class="hint">If Yes, IDs look like: '+esc(DB.meta.admPrefix||'ADM')+String(SESS()).slice(2,4)+'0101</p></div>'+
   '<div class="f"><label>Staff ID prefix</label><input name="staffPrefix" value="'+esc(DB.meta.staffPrefix||'EMP')+'"></div></div></div>'+
   '<div class="card"><div class="card-h"><b>📅 Academic sessions</b></div><div class="tbl-wrap" style="max-height:200px"><table class="tbl"><tbody>'+DB.meta.sessions.map(x=>'<tr><td><b>'+esc(x)+'</b>'+(x===SESS()?' <span class="badge b-ok">current</span>':'')+'</td><td><div class="rowact"><button class="btn btn-ghost btn-sm" data-act="stSetSess" data-s="'+esc(x)+'">Set current</button>'+(x!==SESS()?'<button class="act-b del" data-act="stDelSess" data-s="'+esc(x)+'">🗑️</button>':'')+'</div></td></tr>').join('')+'</tbody></table></div>'+
   '<div class="frm mt8" style="grid-template-columns:1fr auto"><div class="f"><label>Add new session</label><input id="stNewSess" placeholder="e.g. 2027-28"></div><div class="f" style="align-self:end"><button class="btn btn-ghost" data-act="stAddSess">＋ Add</button></div></div>'+
@@ -7021,6 +7530,79 @@ ACT.stAddSess=()=>{
 };
 
 
+// ================= SIGNATURES (Round 25) =================
+// Har staff ka signature (Staff Master ya yahan se upload) + kis document par kiski signature print hogi.
+// Documents: Report Card • Fee Receipt • Gate Pass • TC / Certificates. Mapping ke bina purane text-lines.
+const SIG_DOCS=[['reportCard','📋 Report Card / Progress Card'],['feeReceipt','🧾 Fee Receipt'],['gatePass','🚪 Gate Pass'],['tc','📜 TC & Certificates']];
+
+function scrSignatures(){
+  const staff=tbl('staff').slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const withSig=staff.filter(s=>s.signature).length;
+  const cfg=DB.meta.signatures||{};
+  const chips=staff.map(s=>'<label style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px dashed var(--line);cursor:pointer"><input type="checkbox" class="sigCk" data-doc="%DOC%" data-id="'+esc(s.id)+'" style="margin:0"> <b style="font-size:12.5px;flex:1">'+esc(s.name)+' <span class="small muted">'+esc(s.desig||'')+(s.signature?' • ✍️ sig ready':' • ⚠ no signature image')+'</span></b></label>').join('');
+  $('#main').innerHTML='<div class="page-h"><div><h1>✍️ Signatures</h1><div class="sub">Staff signatures + document mapping — signature wale staff print par apne naam & designation ke saath aate hain</div></div><span class="badge b-info">'+withSig+'/'+staff.length+' signatures ready</span></div>'+
+  '<div class="g2">'+
+  '<div class="card"><div class="card-h"><b>1️⃣ Staff signatures</b><span class="muted small">click ✍️ → sign upload (JPG/PNG ≤ 100 KB)</span></div>'+
+  '<div class="toolbar"><input class="q" id="sigQ" placeholder="Search staff…"></div>'+
+  '<div class="tbl-wrap" style="max-height:420px"><table class="tbl"><thead><tr><th>Staff</th><th>Designation</th><th>Signature</th><th style="text-align:right">Actions</th></tr></thead><tbody id="sigRows">'+
+  staff.map(s=>'<tr data-sigrow="'+esc((s.name+' '+(s.desig||'')+' '+(s.empId||'')).toLowerCase())+'"><td><b>'+esc(s.name)+'</b><div class="muted small">'+esc(s.empId||'')+'</div></td><td class="small">'+esc(s.desig||'—')+'</td><td>'+(s.signature?'<img src="'+esc(s.signature)+'" alt="" style="height:26px;max-width:120px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:6px;padding:2px">':'<span class="small muted">not uploaded</span>')+'</td><td style="text-align:right"><div class="rowact">'+
+  '<button class="btn btn-ghost btn-sm" data-act="sigUp" data-id="'+esc(s.id)+'">✍️ '+(s.signature?'Replace':'Upload')+'</button>'+(s.signature?'<button class="act-b del" title="Remove signature" data-act="sigDel" data-id="'+esc(s.id)+'">🗑️</button>':'')+'</div></td></tr>').join('')+
+  '</tbody></table></div><p class="small muted mt8">Ye wahi signature hai jo Staff Master → Signature field me hai — dono jagah se upload kar sakte hain (Staff/Teacher/Principal sab ke liye).</p></div>'+
+  '<div class="card"><div class="card-h"><b>2️⃣ Document mapping — kis document par kiska signature</b></div>'+
+  '<p class="small muted mb">Har document ke liye staff tick karo (ek se zyada possible — print me saare aayenge). Report Card me <b>Class Teacher apne aap</b> add hota hai; Fee Receipt, Gate Pass, TC me mapped signatures print hote hain.</p>'+
+  SIG_DOCS.map(([k,l])=>'<div class="hr"></div><div class="card-h"><b>'+l+'</b></div><div style="max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:6px">'+chips.split('%DOC%').join(k)+'</div>').join('')+
+  '<div style="margin-top:12px"><button class="btn btn-pri" data-act="sigMapSave">💾 Save document mapping</button></div></div></div>';
+  // current mapping pre-tick
+  Object.keys(cfg).forEach(doc=>{(cfg[doc]||[]).forEach(id=>{const ck=document.querySelector('.sigCk[data-doc="'+doc+'"][data-id="'+id+'"]');if(ck)ck.checked=true;});});
+  $('#sigQ').addEventListener('input',()=>{const q=$('#sigQ').value.toLowerCase();$$('#sigRows tr').forEach(tr=>{tr.style.display=(!q||(tr.dataset.sigrow||'').includes(q))?'':'none';});});
+}
+
+ACT.sigUp=el=>{
+  if(!can('staff','e')&&!can('sigSet','e'))return toast('Permission denied','bad');
+  const s=rowById(el.dataset.id,'staff');if(!s)return;
+  openModal({title:'✍️ Signature — '+esc(s.name)+' ('+esc(s.desig||'staff')+')',
+    body:'<div style="text-align:center"><div id="sigPrev" style="min-height:70px;display:flex;align-items:center;justify-content:center">'+(s.signature?'<img src="'+esc(s.signature)+'" style="height:60px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px">':'<span class="muted small">No signature yet</span>')+'</div>'+
+    '<input id="sigFile" type="file" accept="image/png,image/jpeg" style="margin-top:12px"><p class="small muted mt8">White paper par sign karke photo lo ya scan karo — clean PNG best rehta hai. JPG/PNG ≤ 100 KB.</p></div>',
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="sigUpSave" data-id="'+esc(s.id)+'" id="sigSaveBtn" disabled>💾 Save signature</button>',
+    onMount(ov){let data='';$('#sigFile',ov).addEventListener('change',()=>{
+      const f=$('#sigFile',ov).files&&$('#sigFile',ov).files[0];if(!f)return;
+      if(!/^image\/(png|jpe?g)$/.test(f.type))return toast('Only JPG/PNG allowed','bad');
+      if(f.size>100*1024)return toast('Image is '+(f.size/1024).toFixed(0)+' KB — max 100 KB','bad');
+      const rd=new FileReader();rd.onload=()=>{data=rd.result;$('#sigPrev',ov).innerHTML='<img src="'+data+'" style="height:60px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px">';const b=$('#sigSaveBtn',ov);if(b)b.disabled=false;};rd.readAsDataURL(f);
+    });
+    ov._sigData=()=>data;}});
+};
+
+ACT.sigUpSave=el=>{
+  if(!can('staff','e')&&!can('sigSet','e'))return toast('Permission denied','bad');
+  const s=rowById(el.dataset.id,'staff');if(!s)return;
+  const ov=el.closest('.modal-ov');
+  const data=ov._sigData?ov._sigData():'';
+  if(!data)return toast('Pehle signature image choose karo','bad');
+  s.signature=data;
+  audit('EDIT','staff',s.empId||s.name,'signature uploaded/updated');
+  save();closeModal();rerender();toast('Signature saved ✓ — mapping ke hisaab se documents par print hoga','ok');
+};
+
+ACT.sigDel=el=>{
+  if(!can('staff','e')&&!can('sigSet','e'))return toast('Permission denied','bad');
+  const s=rowById(el.dataset.id,'staff');if(!s)return;
+  confirmDo('Remove signature of '+s.name+'? Documents will fall back to the text signature line.',()=>{
+    delete s.signature;audit('EDIT','staff',s.empId||s.name,'signature removed');save();rerender();toast('Signature removed','warn');
+  },true);
+};
+
+ACT.sigMapSave=()=>{
+  if(!can('sigSet','e')&&ME.role!=='admin')return toast('Permission denied','bad');
+  const cfg={};
+  $$('.sigCk').forEach(c=>{if(!c.checked)return;(cfg[c.dataset.doc]=cfg[c.dataset.doc]||[]).push(c.dataset.id);});
+  DB.meta.signatures=cfg;
+  const n=Object.values(cfg).reduce((a,v)=>a+v.length,0);
+  audit('EDIT','settings','','signature mapping saved: '+n+' slots across '+SIG_DOCS.length+' documents');
+  save();toast('Document mapping saved ✓ — ab print me yahi signatures aayenge','ok');rerender();
+};
+
+
 // ================= PROFILE =================
 function scrProfile(){
   const u=DB.users.find(x=>x.id===ME.id)||{};
@@ -7036,7 +7618,7 @@ function scrProfile(){
 function renderHelp(){
   const S=(t,c)=>'<details class="card mb" style="padding:0"><summary style="padding:14px 16px;font-weight:700;cursor:pointer">'+t+'</summary><div style="padding:0 16px 16px" class="small">'+c+'</div></details>';
   $('#main').innerHTML='<div class="page-h"><div><h1>❓ Help & Docs</h1><div class="sub">Offline test edition — understand the whole system in 2 minutes</div></div></div>'+
-  S('🚀 Quick start — 4 logins','<b>Admin</b> (admin/admin123): full control + the System & Security group.<br><b>Teacher</b> (teacher/teach123): attendance, marks, homework — grant the teacher as many modules as you want (Permission Matrix).<br><b>Student</b> (student/stud123): only their own data — fees, homework, marks, wallet.<br><b>Parent</b> (parent/parent123): Parent Portal — dono bacchon ka attendance, fees, result, timetable.<br>Choose the role tab on the login screen first. OTP is on for every role: the 6-digit code is shown on the screen (demo platform has no SMS gateway).')+
+  S('🚀 Quick start — 4 logins','<b>Admin</b> (admin/admin123): full control + the System & Security group.<br><b>Teacher</b> (teacher/teach123): attendance, marks, homework — grant the teacher as many modules as you want (Permission Matrix).<br><b>Student</b> (student/stud123): only their own data — fees, homework, marks, wallet.<br><b>Parent</b> (parent/parent123): Parent Portal — attendance, fees, results and timetable for both children.<br>Choose the role tab on the login screen first. OTP is on for every role: the 6-digit code is shown on the screen (demo platform has no SMS gateway).')+
   S('🔐 Sign-in security','<b>Lockout:</b> '+esc(String((DB.security[ME.role]||{}).maxAtt||5))+' wrong passwords lock the account for '+esc(String((DB.security[ME.role]||{}).lockMin||15))+' minutes (Master can unlock in Users & Logins).<br><b>OTP:</b> 2-minute validity, single use, 3 wrong tries → new code.<br><b>Screen lock:</b> after '+esc(String((DB.security[ME.role]||{}).idleLock||15))+' idle minutes the screen locks; URL changes and the back button open nothing. The lock survives a reload.')+
   S('🗄️ Central data — one source of truth','Student data is edited only in <b>Students Master</b>; teacher data only in <b>Staff Master</b>. Fees, attendance, marks, library, transport, health, wallet — every module uses that same record live (linked by Adm No/Emp ID).<br>Open 👁️ (360° view) from any row in any module — you get the full merged history and an "Edit in Master" button.')+
   S('📥 Excel import / export — on every screen','On every list screen: <b>Export Excel</b> (current filtered data), <b>Blank Template</b> (same headers), <b>Import Excel/CSV</b>.<br>Import updates existing rows by key and adds new ones; the whole sheet is validated first — an invalid row blocks the import instead of half-applying. Made a mistake? System → <b>Undo Center</b>.')+
@@ -7103,7 +7685,7 @@ function masterControl(){
   $('#main').innerHTML='<div class="page-h"><div><h1>🗄️ Master Control Center</h1><div class="sub">All datasets, link warnings, accounts, backups and the platform event log</div></div><div style="display:flex;gap:8px"><button class="btn btn-ghost" id="mcRefresh">↻ Refresh</button><button class="btn btn-pri" data-act="bkDownload">Download backup</button></div></div>'+
   (publicInfo.demo?'<div class="deploy-banner">TEST ENVIRONMENT · Sample records and demo accounts. Do not enter real student or payment data here.</div>':'')+
   '<div class="kpi-grid">'+[['Modules',MODS.length],['Data tables',Object.keys(DB.tables).length],['Central records',fmtNum(rows)],['Data link warnings',issues.length],['Database revision',serverRevision],['Accounts',DB.users.length]].map(([l,v])=>'<div class="kpi"><div><div class="kpi-v">'+v+'</div><div class="kpi-l">'+l+'</div></div></div>').join('')+'</div>'+
-  '<div class="g2 mt16"><div class="card"><h3>Open any dataset</h3><p class="muted small mt8 mb">All registered master and transaction tables are accessible here.</p><input class="q" style="width:100%" id="mcSearch" placeholder="Find table or module…"><div id="mcTables" class="mt16" style="max-height:440px;overflow:auto"></div></div><div><div class="card"><h3>Administration</h3><div class="mc-links">'+[['students','Students master'],['staff','Staff master'],['parents','Parents'],['users','User accounts'],['perm','Permissions'],['security','Privacy & security'],['settings','School settings'],['backup','Backup & restore']].map(([id,n])=>'<button class="btn btn-ghost" data-nav="'+id+'">'+n+' ↗</button>').join('')+'<button class="btn btn-ghost" id="mcPassword">Change my password ↗</button><button class="btn btn-ghost" id="mcEvents">Platform audit trail ↗</button><button class="btn btn-ghost" id="mcPayroll">Payroll calculation rules ↗</button><button class="btn btn-ghost" id="mcFee">Fee billing rules ↗</button></div></div><div class="card mt16"><h3>Go-live gates</h3><ul style="padding-left:18px;line-height:1.9" class="small mt8"><li>Online deploymereplace platform/offline.js with a server backend (same ERP.backend contract).</li><li>enable HTTPS and a persistent disk; off-site backups schedule karein.</li><li>Real payment/SMS/biometric providers alag se configure karein.</li><li>School ke fee/payroll rules accountant se confirm karein.</li><li>Apne actual workflows par user-acceptance tests chalayein.</li></ul></div></div></div>'+
+  '<div class="g2 mt16"><div class="card"><h3>Open any dataset</h3><p class="muted small mt8 mb">All registered master and transaction tables are accessible here.</p><input class="q" style="width:100%" id="mcSearch" placeholder="Find table or module…"><div id="mcTables" class="mt16" style="max-height:440px;overflow:auto"></div></div><div><div class="card"><h3>Administration</h3><div class="mc-links">'+[['students','Students master'],['staff','Staff master'],['parents','Parents'],['users','User accounts'],['perm','Permissions'],['security','Privacy & security'],['settings','School settings'],['backup','Backup & restore']].map(([id,n])=>'<button class="btn btn-ghost" data-nav="'+id+'">'+n+' ↗</button>').join('')+'<button class="btn btn-ghost" id="mcPassword">Change my password ↗</button><button class="btn btn-ghost" id="mcEvents">Platform audit trail ↗</button><button class="btn btn-ghost" id="mcPayroll">Payroll calculation rules ↗</button><button class="btn btn-ghost" id="mcFee">Fee billing rules ↗</button></div></div><div class="card mt16"><h3>Go-live gates</h3><ul style="padding-left:18px;line-height:1.9" class="small mt8"><li>Online deploymereplace platform/offline.js with a server backend (same ERP.backend contract).</li><li>enable HTTPS and a persistent disk; schedule off-site backups.</li><li>Configure the real payment/SMS/biometric providers separately.</li><li>Confirm the school fee/payroll rules with the accountant.</li><li>Run user-acceptance tests on your actual workflows.</li></ul></div></div></div>'+
   '<div class="card mt16"><h3>Data quality: link warnings</h3><p class="muted small mt8">Warnings flag demo/imported records; no data is silently deleted.</p>'+miniTable([[r=>r.tab,'Table'],[r=>r.id,'Record'],[r=>r.issue,'Issue']],issues.slice(0,30))+'</div>';
   function list(){const q=$('#mcSearch').value.toLowerCase();$('#mcTables').innerHTML=Object.keys(DB.tables).sort().filter(t=>(t+' '+((T[t]||{}).name||'')).toLowerCase().includes(q)).map(t=>'<button class="dataset-link" data-table-open="'+esc(t)+'"><span><b>'+esc((T[t]||{}).name||t)+'</b><small>'+esc(t)+'</small></span><span>'+DB.tables[t].length+' records ↗</span></button>').join('');$$('[data-table-open]').forEach(el=>el.onclick=()=>{const tab=el.dataset.tableOpen;if(T[tab])renderCrud(tab,{});else rawDataset(tab);});}
   list();$('#mcSearch').oninput=list;
@@ -7157,7 +7739,7 @@ ACT.ulExport=()=>{
 ACT.usView=el=>{
   if(!can('users','v')&&!can('users','e'))return toast('Permission denied','bad');
   const u=DB.users.find(x=>x.id===el.dataset.id);if(!u)return;
-  const p=u.p?String(u.p):(u.hash?'(encrypted — sirf 🔑 reset kar sakte hain)':'(server-managed password — sirf 🔑 reset kar sakte hain)');
+  const p=u.p?String(u.p):(u.hash?'(encrypted — reset via 🔑 only)':'(server-managed password — reset via 🔑 only)');
   openModal({title:'🔑 Password — '+esc(u.name)+' ('+esc(u.u)+')',
   body:'<p>Username: <b>'+esc(u.u)+'</b> • Role: <b>'+esc(u.role)+'</b></p><p style="font-size:16px"><code style="background:#f1f5f9;padding:8px 12px;border-radius:8px;display:inline-block">'+esc(p)+'</code></p><p class="small muted mt8">In the offline/demo database the seeded password is viewable. In server mode passwords are encrypted — view is unavailable, only reset.</p>',
   footer:'<button class="btn btn-ghost" data-x>Close</button>'});
@@ -8033,10 +8615,10 @@ function drvNames(){return tbl('staff').filter(s=>s.desig==='Driver'&&s.status==
 function scrDrivers(){
   const rows=tbl('staff').filter(s=>s.desig==='Driver');
   $('#main').innerHTML='<div class="page-h"><div><h1>🧑‍✈️ Drivers</h1><div class="sub">Driver data lives in the <b>Staff Master</b> (designation = Driver) — this page shows those same records live, no duplicates</div></div><button class="btn btn-ghost" data-act="drvOpen">👩‍🏫 Staff Master kholen</button></div>'+
-  '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Driver</th><th>Phone</th><th>License</th><th>Vehicle (Vehicle master me linked)</th><th>Status</th></tr></thead><tbody>'+
+  '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Driver</th><th>Phone</th><th>License</th><th>Vehicle (linked in Vehicles master)</th><th>Status</th></tr></thead><tbody>'+
   (rows.map(s=>{const veh=tbl('vehicles').find(v=>v.driver===s.name);
     return '<tr><td><b>'+esc(s.name)+'</b><div class="muted small">'+esc(s.empId||'')+'</div></td><td>'+esc(s.phone||'—')+'</td><td>'+esc(s.licNo||'—')+'</td><td>'+(veh?'<span class="badge b-info">'+esc(veh.no)+'</span>':'<span class="small muted">not linked</span>')+'</td><td><span class="badge '+(s.status==='Active'?'b-ok':'b-mut')+'">'+esc(s.status||'')+'</span></td></tr>';}).join('')||'<tr><td colspan="5"><div class="empty">Add staff with designation <b>Driver</b> in the Staff Master — they appear here automatically</div></td></tr>')+
-  '</tbody></table></div><p class="small muted mt8">💡 Vehicles master me Driver dropdown bhi isi list se bharta hai. Naya driver: Staff Master → Add New → Designation = Driver (license no field wahan hai).</p></div>';
+  '</tbody></table></div><p class="small muted mt8">💡 The Driver dropdown in the Vehicles master is filled from this same list. New driver: Staff Master → Add New → Designation = Driver (the license number field is there).</p></div>';
 }
 ACT.drvOpen=()=>{_crTab='staff';renderCrud('staff',{});};
 
@@ -8085,7 +8667,7 @@ function scrRoutes(){
   const rs=tbl('routes').slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const stopsOf=r=>String(r.stops||'').split(',').map(s=>s.trim()).filter(Boolean);
   const sf=r=>{try{return JSON.parse(r.stopFees||'{}')||{};}catch(e){return {};}};
-  $('#main').innerHTML='<div class="page-h"><div><h1>🛣️ Routes &amp; Stops</h1><div class="sub">Route fee + stop-wise fees in one place • change a fee and every student on this route updates automatically (no re-posting)</div></div><div style="display:flex;gap:8px">'+(can('routes','a')?'<button class="btn btn-ghost" data-act="rtMaster">🗂️ Routes master (add/edit)</button>':'')+'</div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🛣️ Routes &amp; Stops</h1><div class="sub">Route fee + stop-wise fees in one place • change a fee and every student on this route updates automatically (no re-posting)</div></div><div style="display:flex;gap:8px">'+(can("routes","e")||can("students","e")?'<button class="btn btn-pri" data-act="rtBulk">👥 Bulk update — Route &amp; Stop</button>':'')+(can('routes','a')?'<button class="btn btn-ghost" data-act="rtMaster">🗂️ Routes master (add/edit)</button>':'')+'</div></div>'+
   '<div class="card"><h3>Route / stop fees — bulk editor</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Route</th><th>Vehicle</th><th>Monthly Fee (₹)</th><th>Stops + per-stop fee (₹)</th><th>Students</th><th style="text-align:right">Save</th></tr></thead><tbody>'+
   rs.map(r=>{const cnt=tbl('students').filter(s=>s.status==='Active'&&s.route===r.name).length;const m=sf(r);const sts=stopsOf(r);
     return '<tr><td><b>'+esc(r.name)+'</b></td><td class="small">'+esc(r.vehicle||'—')+'</td>'+
@@ -8093,7 +8675,7 @@ function scrRoutes(){
     '<td>'+(sts.length?'<div class="rfStops" data-id="'+esc(r.id)+'">'+sts.map(st=>'<div style="display:flex;gap:8px;align-items:center;margin:3px 0"><span class="small" style="min-width:110px">'+esc(st)+'</span><input class="rfStopFee" data-route="'+esc(r.id)+'" data-stop="'+esc(st)+'" type="number" min="0" placeholder="route fee" value="'+(m[st]!=null?m[st]:'')+'" style="width:82px;text-align:right"></div>').join('')+'</div>':'<span class="small muted">No stops — add them comma-separated in the Routes master</span>')+'</td>'+
     '<td><b>'+cnt+'</b> <button class="btn btn-ghost btn-sm" data-act="rtAssign" data-id="'+esc(r.id)+'">👥 Assign</button></td>'+
     '<td style="text-align:right">'+(can('routes','e')?'<button class="btn btn-pri btn-sm" data-act="rtSave" data-id="'+esc(r.id)+'">💾 Save fees</button>':'')+'</td></tr>';}).join('')+
-  '</tbody></table></div><p class="small muted mt8">💡 Stop fee khali = route fee lagti hai. Student ke record me <b>Bus Stop</b> set hai to wahi fee lagti hai, warna route fee (us bhi na ho to Fee Plan ka transport). Students Master → Bulk update se ya 👥 Assign se route/stop lagayein.</p></div>';
+  '</tbody></table></div><p class="small muted mt8">💡 An empty stop fee = the route fee applies. If a student has a <b>Bus Stop</b> set, that fee applies; otherwise the route fee (and if that is empty too, the Fee Plan transport charge). Assign route/stop right here: Routes & Stops → 👥 Assign (class-wise), or edit the student profile.</p></div>';
 }
 ACT.rtMaster=()=>{if(!can('routes','v'))return toast('Permission denied','bad');_crTab='routes';renderCrud('routes',{});};
 ACT.rtSave=el=>{
@@ -8111,12 +8693,54 @@ ACT.rtAssign=el=>{
   const stops=String(r.stops||'').split(',').map(s=>s.trim()).filter(Boolean);
   const list=tbl('students').filter(s=>s.status==='Active').sort((a,b)=>String(a.class).localeCompare(String(b.class))||String(a.name).localeCompare(String(b.name)));
   openModal({title:'👥 Bulk assign — '+esc(r.name),wide:true,
-    body:'<p class="small muted mb">Tick = put on this route (stop optional). Untick = remove. Transport fee updates automatically on save.</p>'+
-    '<div class="frm" style="grid-template-columns:1fr 1fr"><div class="f"><label>Common bus stop (optional)</label><select id="raStop"><option value="">— no change —</option>'+stops.map(s=>'<option>'+esc(s)+'</option>').join('')+'</select></div><div class="f"><label>Search</label><input id="raQ" placeholder="name / adm / class…"></div></div>'+
+    body:'<p class="small muted mb"><b>Step 1</b> — choose a class. <b>Step 2</b> — tick students (only that class is listed; tick = put on this route). Untick = remove from the route. Transport fee updates automatically on save.</p>'+
+    '<div class="frm" style="grid-template-columns:1fr 1fr 1fr"><div class="f"><label>Step 1 — Class</label><select id="raCls"><option value="">All classes</option>'+[...new Set(tbl('students').filter(s=>s.status==='Active').map(s=>s.class))].sort().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></div><div class="f"><label>Step 2 — Common bus stop (optional)</label><select id="raStop"><option value="">— no change —</option>'+stops.map(s=>'<option>'+esc(s)+'</option>').join('')+'</select></div><div class="f"><label>Search</label><input id="raQ" placeholder="name / adm / class…"></div></div>'+
     '<div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:8px" id="raList">'+
-    list.map(s=>'<label style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px dashed var(--line);cursor:pointer"><input type="checkbox" class="raCk" data-id="'+esc(s.id)+'"'+(s.route===r.name?' checked':'')+'> <b style="font-size:12.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(s.name)+' <span class="small muted">'+esc(s.admNo)+' • '+esc(s.class)+' • '+(s.route?esc(s.route)+(s.stop?' • '+esc(s.stop):''):'no route')+'</span></b></label>').join('')+'</div>',
+    list.map(s=>'<label data-cls="'+esc(s.class)+'" style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px dashed var(--line);cursor:pointer"><input type="checkbox" class="raCk" data-id="'+esc(s.id)+'"'+(s.route===r.name?' checked':'')+'> <b style="font-size:12.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(s.name)+' <span class="small muted">'+esc(s.admNo)+' • '+esc(s.class)+' • '+(s.route?esc(s.route)+(s.stop?' • '+esc(s.stop):''):'no route')+'</span></b></label>').join('')+'</div>',
     footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="rtAssignSave" data-id="'+esc(r.id)+'">✅ Apply</button>',
-    onMount(ov){$('#raQ',ov).addEventListener('input',()=>{const q=$('#raQ',ov).value.toLowerCase();$$('#raList label',ov).forEach(l=>{l.style.display=(l.textContent||'').toLowerCase().includes(q)?'':'none';});});}});
+    onMount(ov){const flt=()=>{const q=($('#raQ',ov).value||'').toLowerCase();const cls=$('#raCls',ov).value;$$('#raList label',ov).forEach(l=>{const ok=(!cls||l.dataset.cls===cls)&&(l.textContent||'').toLowerCase().includes(q);l.style.display=ok?'':'none';});};$('#raQ',ov).addEventListener('input',flt);$('#raCls',ov).addEventListener('change',flt);flt();}});
+};
+ACT.rtBulk=()=>{
+  if(!can('students','e')&&!can('routes','e'))return toast('Permission denied','bad');
+  const cls=[...new Set(tbl('students').filter(s=>s.status==='Active').map(s=>s.class))].sort();
+  const rt=tbl('routes').slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  openModal({title:'🚌 Bulk update — Transport Route & Stop',wide:true,
+    body:'<p class="small muted mb"><b>Step 1</b> — choose a class (only that class is listed). <b>Step 2</b> — tick the students (each row shows the current route/stop). <b>Step 3</b> — pick the Route and the Bus Stop, then Apply. The transport fee updates automatically on save.</p>'+
+    '<div class="frm" style="grid-template-columns:1fr 1fr 1fr">'+
+    '<div class="f"><label>Step 1 — Class</label><select id="tbCls"><option value="">All classes</option>'+cls.map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></div>'+
+    '<div class="f"><label>Step 3 — Route</label><select id="tbRoute"><option value="">— no change —</option>'+rt.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join('')+'</select></div>'+
+    '<div class="f"><label>Step 3 — Bus Stop (of the chosen route)</label><select id="tbStop" disabled><option value="">— pick a route first —</option></select></div></div>'+
+    '<div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:8px" id="tbList">'+
+    tbl('students').filter(s=>s.status==='Active').sort((a,b)=>String(a.class).localeCompare(String(b.class))||String(a.name).localeCompare(String(b.name)))
+    .map(s=>'<label data-cls="'+esc(s.class)+'" style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px dashed var(--line);cursor:pointer"><input type="checkbox" class="tbCk" data-id="'+esc(s.id)+'"> <b style="font-size:12.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(s.name)+' <span class="small muted">'+esc(s.admNo)+' • '+esc(s.class)+' • '+(s.route?esc(s.route)+(s.stop?' • '+esc(s.stop):''):'no route')+'</span></b></label>').join('')+
+    '</div><p class="small muted mt8">To remove students from a route, use 👥 Assign on that route and untick them.</p>',
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="tbSave">✅ Apply to selected</button>',
+    onMount(ov){
+      const flt=()=>{const c=$('#tbCls',ov).value;$$('#tbList label',ov).forEach(l=>{l.style.display=(!c||l.dataset.cls===c)?'':'none';});};
+      $('#tbCls',ov).addEventListener('change',flt);
+      $('#tbRoute',ov).addEventListener('change',()=>{
+        const r=rowById($('#tbRoute',ov).value,'routes');const sp=$('#tbStop',ov);
+        if(!r){sp.innerHTML='<option value="">— pick a route first —</option>';sp.disabled=true;return;}
+        const stops=String(r.stops||'').split(',').map(x=>x.trim()).filter(Boolean);
+        sp.innerHTML='<option value="">— no stop (route fee applies) —</option>'+stops.map(x=>'<option>'+esc(x)+'</option>').join('');
+        sp.disabled=stops.length===0;
+      });
+    }});
+};
+ACT.tbSave=el=>{
+  if(!can('students','e')&&!can('routes','e'))return toast('Permission denied','bad');
+  const ov=el.closest('.modal-ov');
+  const ids=$$('.tbCk',ov).filter(c=>c.checked).map(c=>c.dataset.id);
+  if(!ids.length)return toast('Tick at least one student first','bad');
+  const rid=$('#tbRoute',ov).value;
+  if(!rid)return toast('Choose the Route first','bad');
+  const r=rowById(rid,'routes');if(!r)return toast('Route not found','bad');
+  const stop=$('#tbStop',ov).value;let n=0;
+  ids.forEach(id=>{const s=rowById(id,'students');if(!s)return;
+    if(s.route!==r.name||(s.stop||'')!==stop){s.route=r.name;s.stop=stop;n++;}});
+  audit('EDIT','students',r.name,'bulk route & stop update: '+n+' students → '+r.name+(stop?' / '+stop:''));
+  save();closeModal();rerender();
+  toast(n+' students → '+r.name+(stop?' • '+stop:'')+' — transport fee auto-updated ✓','ok');
 };
 ACT.rtAssignSave=el=>{
   if(!can('students','e')&&!can('routes','e'))return toast('Permission denied','bad');
@@ -8126,7 +8750,7 @@ ACT.rtAssignSave=el=>{
     if(c.checked){if(s.route!==r.name||(stop&&s.stop!==stop)){s.route=r.name;if(stop)s.stop=stop;set++;}}
     else if(s.route===r.name){s.route='';s.stop='';clr++;}});
   audit('EDIT','students',r.name,'bulk route assign: '+set+' added, '+clr+' removed'+(stop?' (stop '+stop+')':''));
-  save();closeModal();rerender();toast(set+' students ko route mila, '+clr+' hataye — transport fee auto-update ✓','ok');
+  save();closeModal();rerender();toast(set+' students assigned to routes, '+clr+' cleared — transport fee auto-updated ✓','ok');
 };
 
 
@@ -8417,7 +9041,7 @@ const backend={
     if(!/^[a-z0-9._-]{4,24}$/.test(adminU))fail('Admin username: 4-24 chars, letters/numbers/dot/dash/underscore');
     if(t.schools.some(s=>s.name.toLowerCase()===name.toLowerCase()))fail('A school with this name already exists');
     if(t.schools.some(s=>s.adminU===adminU))fail('This admin username matches another school\'s admin — choose a different one');
-    if(String(body.adminPass||'').length<8)fail('School admin password minimum 8 characters ka rakhein');
+    if(String(body.adminPass||'').length<8)fail('School admin password must be at least 8 characters');
     const id='sch_'+String(Math.random().toString(36).slice(2,8));
     const key=DATA_KEY+'__'+id;
     const db=copy(OFFLINE_SEED);db.meta.school.name=name;
@@ -8438,7 +9062,7 @@ const backend={
     const st=readStoreAt(schKey);if(!st)fail('School database not found',404);
     let admin=st.db.users.find(u=>u.role==='admin'&&u.u===entry.adminU)||st.db.users.find(u=>u.role==='admin');
     if(!admin)fail('No admin account exists in this school',404);
-    if(String(body.password||'').length<8)fail('Password minimum 8 characters ka rakhein');
+    if(String(body.password||'').length<8)fail('Password must be at least 8 characters');
     const salt='s'+Math.random().toString(36).slice(2,10);st.auth[admin.id]={salt,hash:hashPw(body.password,salt)};
     admin.pwChange=true;delete st.loginAttempts[admin.u+'|admin'];
     entry.adminU=admin.u;st.revision++;st.events.unshift({ts:Date.now()/1000,user_id:'super',action:'SCHOOL_ADMIN_RESET',detail:'Admin password reset by Super Admin'});
@@ -8472,9 +9096,31 @@ const backend={
   async superChangePass(body){
     assertSuper();const t=ensureTenants();
     if(hashPw(body.current,t.super.salt)!==t.super.hash)fail('Current password is incorrect');
-    if(String(body.password||'').length<12)fail('Super Admin password minimum 12 characters ka rakhein');
+    if(String(body.password||'').length<12)fail('Super Admin password must be at least 12 characters');
     t.super.salt='sup'+Math.random().toString(36).slice(2,8);t.super.hash=hashPw(body.password,t.super.salt);
     tenantsWrite(t);return {ok:true};
+  },
+  // ---------- Round 25: school identity (naam + logo) sirf Super Admin badal sakta hai ----------
+  async setSchoolIdentity(schKey,body){
+    assertSuper();const t=ensureTenants();
+    const entry=t.schools.find(s=>s.key===schKey);if(!entry)fail('School not found',404);
+    const st=readStoreAt(schKey);if(!st||!st.db||!st.db.meta||!st.db.meta.school)fail('School database not found',404);
+    const name=String(body.name||'').trim();
+    if(!name||name.length>120||/[<>]/.test(name))fail('School name must be plain text, 1-120 characters');
+    if(body.logoImg!==undefined&&body.logoImg!==null&&body.logoImg!==''){
+      const lg=String(body.logoImg);
+      if(!/^data:image\/(png|jpe?g|svg\+xml);base64,/.test(lg))fail('Logo must be a PNG/JPG/SVG image');
+      if(lg.length>81000)fail('Logo must be under 60 KB');
+      st.db.meta.school.logoImg=lg;
+    }
+    const renamed=st.db.meta.school.name!==name;
+    st.db.meta.school.name=name;
+    entry.name=name;
+    st.db.audit.unshift({ts:new Date().toISOString(),u:'Super Admin',r:'super',act:'IDENTITY',t:'settings',id:'-',d:(renamed?'School renamed to '+name:'')+(body.logoImg?' logo updated':'')});
+    st.revision++;
+    st.events.unshift({ts:Date.now()/1000,user_id:'super',action:'SCHOOL_IDENTITY',detail:(renamed?'Renamed to "'+name+'"':'')+(body.logoImg?' logo updated':'')});
+    writeStoreAt(schKey,st);tenantsWrite(t);
+    return {ok:true,name:name};
   }
 };
 ERP.backend=backend;
@@ -8531,7 +9177,18 @@ async function boot(){
       if(!ME||ME.role==='super'||saveBlocked||savingPromise||pendingSnapshot||document.hidden||$('.modal-ov')||document.activeElement&&document.activeElement.matches('input,textarea,select')||JSON.stringify(DB)!==lastSaved)return;
       try{const st=await backend.getState();if(st.revision!==serverRevision){DB=st.db;serverRevision=st.revision;lastSaved=JSON.stringify(DB);migrate();renderAll();syncStatus('refreshed from another tab · v'+serverRevision);}}
       catch(e){if(e.status===401){syncStatus('Session ended — reload and sign in again','bad');saveBlocked=true;}}
-    },20000);
+    },10000);
+    // Round 25 — instant cross-tab sync: doosre tab me koi bhi change save ho to ye tab turant refresh.
+    // storage event sirf OTHER tabs me fire hota hai, isliye apne hi save se loop nahi banta.
+    window.addEventListener('storage',e=>{
+      if(e.key!==(activeKey||DATA_KEY)&&e.key!==TENANTS_KEY)return;
+      if(!ME||ME.role==='super'||ERP.ui.locked)return;
+      if(pendingSnapshot||savingPromise||saveBlocked)return;
+      if(document.hidden)return; // active tab hi turant pick kare; hidden tab poll se aayega
+      if($('.modal-ov'))return;  // khula form overwrite na ho
+      if(String(e.newValue||'')===String(e.oldValue||''))return;
+      refreshFromServer(true).then(()=>syncStatus('synced from another tab · v'+serverRevision)).catch(()=>{});
+    });
   }catch(e){syncStatus('Cannot open — '+e.message,'bad');const le=$('#liErr');if(le)le.textContent='This ERP file could not start: '+e.message;}
 }
 document.addEventListener('DOMContentLoaded',boot);
