@@ -725,7 +725,7 @@ let ME=null;
 
 function restoreME(){return false;}; // sessions belong to ERP.backend (platform/); restored in ERP.boot
 
-function setME(u){ME=clone(u);};
+function setME(u){ME=clone(u);try{ME.desig=(rowById(ME.linkId,'staff')||{}).desig||'';}catch(e){ME.desig='';}};
 
 function clearME(){ME=null;if(ERP.backend)ERP.backend.clearSession();};
 
@@ -748,17 +748,54 @@ function basePerm(role,mod,act){
   return !!P[act];
 };
 
+// ---------- R28: designation-based access for staff ----------
+// Staff sign in with a role (usually 'teacher'). On top of the role matrix the admin grants access
+// per DESIGNATION (the desig saved on the staff record in Staff Master):
+//   • Principal / Headmaster        → full module set (like an admin view, minus Super-Admin screens)
+//   • Accountant                    → full Finance & Fees + Accounts + Payroll version
+//   • Librarian                     → full Library group
+//   • Receptionist / Front desk     → full Front Office group
+//   • Class Teacher / Teacher       → their role set, already scoped to their own classes
+//   • everyone else                 → only what the admin grants (custom per module)
+// Config lives in DB.meta.desigAccess[name] = {profile:'all'|'none'|'custom', mods:{id:{v,a,e,d,x}}}
+// and is seeded from the Designations master on every load (master data ↔ access stay in sync).
+const DESIG_EXCLUDE=['schoolsAdmin']; // Super-Admin screens never come from a designation grant
+function desigGrant(mod,act){
+  if(!ME||!ME.desig||ME.role==='admin'||ME.role==='super')return false;
+  if(DESIG_EXCLUDE.includes(mod))return false;
+  const A=(DB.meta.desigAccess||{})[ME.desig];
+  if(!A)return false;
+  if(A.profile==='all')return true;
+  if(A.profile==='custom')return !!((A.mods||{})[mod]||{})[act||'v'];
+  return false;
+}
+
 function can(mod,act){
   if(!ME)return false;
   if(ME.role==='admin')return true;
   act=act||'v';
+  if(ME.mods&&ME.mods[mod]===false)return false; // per-user deny always wins (Users & Logins 🧩)
   const direct=id=>{const o=ME.mods&&ME.mods[id];if(o===false)return false;if(o===true)return true;return basePerm(ME.role,id,act);};
   if(direct(mod))return true;
+  if(desigGrant(mod,act))return true; // R28 — designation grant on top of the role matrix
   if(act==='v')return false; // visibility is module-level only — table aliases never grant visibility
   return MODS.filter(m=>m.table===mod).map(m=>m.id).some(direct);
 };
 
 function canAny(mod){return can(mod,'v');};
+
+// Default access profile for a designation — derived from the module registry groups, so new
+// modules automatically fall into the right profile. Class Teacher / Teacher keep the role matrix
+// (already class-scoped); anything else starts as admin-granted and can be changed in the UI.
+function desigDefaultFor(name){
+  const n=String(name||'').toLowerCase();
+  const mk=(grps,extra)=>{const mods={};MODS.filter(m=>grps.includes(m.grp)||(extra||[]).includes(m.id)).forEach(m=>{mods[m.id]={v:1,a:1,e:1,d:1,x:1};});return {profile:'custom',mods:mods};};
+  if(/principal|head ?mistress|head ?master|vice principal|director/.test(n))return {profile:'all'};
+  if(/account|finance|treasur|bursar/.test(n))return mk(['Finance & Fees','Accounts','Payroll & HR'],['dash','feeday','reports']);
+  if(/librar/.test(n))return mk(['Library'],['dash']);
+  if(/reception|front desk|front office|clerk|office assist/.test(n))return mk(['Front Office'],['dash']);
+  return {profile:'none'};
+}
 
 
 // ---------- privacy / field masking ----------
@@ -951,7 +988,7 @@ function renderMega(filter){
   }else if(!order.length)html+='<div class="empty"><div class="e-ic">🔎</div>No module matches “'+esc(filter)+'”</div>';
   order.forEach(g=>{
     html+='<div class="mega-g"><div class="mega-h"><span class="gi" style="background:'+tileColor(g.length)+'20;color:'+tileColor(g.length)+'">'+esc(GROUP_ICON[g]||'📦')+'</span>'+esc(g)+'</div>';
-    groups[g].forEach(m=>{html+='<div class="mega-link" data-nav="'+m.id+'">'+esc(m.name)+'</div>';});
+    groups[g].forEach(m=>{html+='<div class="mega-link" data-nav="'+m.id+'" title="'+esc(modDesc(m))+'">'+esc(m.name)+'</div>';});
     html+='</div>';
   });
   html+='</div><div class="mega-f"><span>'+MODS.filter(m=>canAny(m.id)).length+'/'+MODS.length+' modules for you • role: <b>'+esc(ME?ME.role:'—')+'</b></span><b style="cursor:pointer" data-nav="__hub">Explore full ERP map →</b></div>';
@@ -1167,7 +1204,7 @@ function injectPrintButtons(){
 function renderHub(){
   const groups=visibleGroups();
   let tiles='';let n=0;
-  GROUP_ORDER.forEach(g=>{(groups[g]||[]).forEach(m=>{if(!canAny(m.id))return;n++;tiles+='<div class="tile" data-nav="'+m.id+'"><div class="ti" style="background:'+tileColor(n)+'">'+(m.icon||'📁')+'</div><b>'+esc(m.name)+'</b></div>';});});
+  GROUP_ORDER.forEach(g=>{(groups[g]||[]).forEach(m=>{if(!canAny(m.id))return;n++;tiles+='<div class="tile" data-nav="'+m.id+'" title="'+esc(modDesc(m))+'"><div class="ti" style="background:'+tileColor(n)+'">'+(m.icon||'📁')+'</div><b>'+esc(m.name)+'</b></div>';});});
   $('#main').innerHTML='<div class="page-h"><div><h1>🗂️ Ecosystem Hub</h1><div class="sub">'+n+' screens — everything your school runs, in one place</div></div></div><div class="tiles">'+tiles+'</div>';
 };
 
@@ -2001,6 +2038,98 @@ function homeModule(){
   for(const g of GROUP_ORDER){const m=MODS.filter(x=>x.grp===g&&canAny(x.id)).sort((a,b)=>MODS.indexOf(a)-MODS.indexOf(b));if(m.length)return m[0].id;}
   return 'profile';
 };
+/* core/65_moddesc.js — Round 28: ONE SOURCE for every module description.
+   The Help Center, the module tiles and the mega-menu all read these texts live from the registry,
+   so help never drifts from the product (no hand-scattered descriptions on individual screens).
+   Hand-written entries here cover the custom screens; plain record tables fall back to the
+   generated line in modDesc() below. Edit only inside this file. */
+'use strict';
+
+const MOD_DESC={
+/* ---- Dashboards ---- */
+dash:'Live school dashboard — students, staff, fees, attendance and alerts on one screen, all numbers straight from the central database.',
+hub:'Ecosystem Hub — every dashboard (academics, finance, HR, transport, health, library…) in one place.',
+apps:'Apps Center — quick launch pad for the tools your role can open.',
+reports:'Reports Center — one-click analytical reports (strength, fees, dues, attendance, marks, payroll, library, transport). Every report supports print and Excel export.',
+/* ---- System & Security ---- */
+perm:'Permission Matrix — tick View / Add / Edit / Delete / Export per role and module. A module without View is hidden completely (visibility = access).',
+profile:'My Profile — your account, linked record and the list of modules you can open.',
+users:'Users & Logins — create staff/student/parent logins, reset passwords, unlock accounts, set per-user module overrides.',
+security:'Security & Privacy Center — password policy, lockout, OTP, screen lock and field-level privacy (mask or hide phone, aadhaar, bank, salary) per role.',
+settings:'School Settings — school identity (name, logo, address, affiliation), ID auto-numbering and academic sessions.',
+schoolsAdmin:'Schools (Super Admin only) — create school accounts and set the school name & logo; school admins cannot change these.',
+backup:'Backup & Restore — one-click JSON backup download; restore validates the file and keeps a pre-restore copy. Passwords never appear in backups.',
+undo:'Undo Center — every bulk change (delete, import, restore, fee update) can be reversed with one click.',
+auditl:'Audit Trail — who changed what, when — every add/edit/delete/print/export is logged.',
+userLog:'User Activity — sign-in history, device and session events.',
+importhub:'Import Hub — bulk import from Excel/CSV: download the blank template, fill it, import; the whole sheet is validated before anything is written.',
+cfields:'Custom Fields — add your own fields to any master (visible on forms, lists and exports).',
+sigSet:'Signatures — staff upload their signature and the admin maps it to documents (report card, receipt, gate pass, certificates).',
+masterControl:'Master Control Center — fee billing rules, late fine, payroll rules, data-quality checks and global settings in one panel.',
+desigAccess:'Designation Access — grant module access per staff designation (Principal = full, Accountant = finance & accounts, Class Teacher = own class, others as granted). Applies live to every staff login with that designation.',
+/* ---- Finance & Fees ---- */
+collect:'Collect Fees — pick a student and the official particulars table opens: one row per fee head with Total Amount, Concession (already given + grant more on the spot), Amount Received and Balance — then take payment (cash / cheque / UPI / card / bank / gateway with IFSC lookup) and print the matching fee receipt.',
+feeday:'Daily Collection Report — all receipts of one date with modes, references and net total; print with signature lines or export.',
+due:'Fee Due Tracker — live dues per student (plan-aware, instalment-wise), reminders and export.',
+bulkFee:'Bulk Fee Update — assign or change fee plans for a whole class in one action; every due recalculates instantly.',
+conc:'Concessions — approve concessions/discounts per student; the head and value flow from the concession master automatically.',
+lateFine:'Late Fine — optional per-day fine after the due date; enable/disable and apply in bulk.',
+feeAudit:'Fee Data Audit — cross-checks collections, concessions and balances to catch data errors.',
+tally:'Tally XML Export — export vouchers for your accountant\u2019s Tally.',
+/* ---- Attendance ---- */
+attStud:'Student Attendance — pick a date and class, mark P-A-L-H per student; holidays and weekly offs come from the calendar automatically.',
+attStaff:'Staff Attendance — same flow for staff; payroll LOP reads this data directly.',
+attRep:'Attendance Reports — month-wise percentages for students and staff, printable and exportable.',
+apprLeave:'Approve Leave — approve or reject staff and student leave requests; approved leaves flow into attendance.',
+/* ---- Academics / Timetable ---- */
+tt:'Timetable — weekly class timetables with auto-generation (no teacher double-booked), manual editing and professional A4 prints.',
+ttSetup:'TT Setup — classes/sections, periods, recess, working days and teacher availability for the timetable engine.',
+ttMap:'TT Mapping — which teacher takes which subject in which section; feeds generation and substitution.',
+ttSub:'TT Substitution — daily absence → substitute duty chart and printable duty slips.',
+ttRep:'TT Reports — teacher-wise and class-wise workload reports.',
+promote:'Promote Students — move a class to the next level at session end; updates every dependent record in one step.',
+/* ---- Examinations ---- */
+marksEntry:'Marks Entry — enter theory + practical marks per exam, subject and class; AB/ML flags supported.',
+reportCard:'Report Cards — auto totals, %, grade, CGPA, class rank; print with the school header and mapped signatures.',
+admit:'Admit Cards — generate and print exam admit cards per class from the exam schedule.',
+rcCBSE:'CBSE Progress Card — the CBSE-style progress card with co-scholastic areas, printable per student.',
+onlineExams:'Online Exams — create MCQ/subjective exams from the question bank; auto-scoring for objective papers.',
+onlineRes:'Online Results — publish results and print them per student.',
+/* ---- Library ---- */
+libIssue:'Issue & Return — issue books with copy availability checks, returns with auto fine calculation, re-issue; accession numbers are always unique.',
+libRpt:'Issue–Return Report — day-wise / month-wise / custom date-range register with Students and Staff listed separately; print and export.',
+/* ---- Transport ---- */
+trStudents:'Students — Bus Reports — route-wise / stop-wise / class-wise student lists for transport planning; printable.',
+drivers:'Drivers — driver records linked to the Staff Master; vehicle dropdowns fill from here, and the driver name links to the staff 360° view.',
+docAlert:'Vehicle Doc Alerts — expiring insurance, PUC, permit and fitness documents with advance warnings.',
+/* ---- Health ---- */
+infirmary:'Infirmary — medicine stock (IN/OUT), dose-wise issue, rest visits and doctor visits; stock updates automatically.',
+/* ---- Student Info ---- */
+faceSearch:'Search by Photo — find a student/staff record from a photo snapshot.',
+photoBooth:'Photos Class-wise — large photo grid per class; capture or upload pictures that then appear everywhere.',
+recycle:'Deleted / Exited Students — exited students are archived here, never silently lost; restore anytime.',
+/* ---- Front Office ---- */
+gatePass:'Gate Passes — issue entry/exit passes (2-copy print), track returns with in-time.',
+foReport:'FO Reports — day-wise summary of all six front-office registers for any date range.',
+/* ---- Admissions ---- */
+leadsBoard:'Lead Pipeline Board — drag-and-drop admissions funnel from enquiry to enrolment.',
+/* ---- Payroll ---- */
+payrollRun:'Payroll Run — compute salaries with PF / ESI / PT / TDS and LOP from attendance; commit a month to lock it, then print payslips.',
+payslips:'Payslips — printable payslips from committed payroll, one or all staff.',
+/* ---- Canteen ---- */
+pos:'Canteen POS — point-of-sale counter: charge to wallet or cash; stock and sales log update live.',
+/* ---- Support ---- */
+chat:'AI Assistant — offline rule-based helper for how-to questions about this ERP.',
+};
+
+// Text for modules without a hand-written entry. Record tables get a data-aware line, everything
+// else a generic one — always derived from the registry, never hand-scattered on screens.
+function modDesc(m){
+  if(MOD_DESC[m.id])return MOD_DESC[m.id];
+  const t=m.table&&T[m.table];
+  if(t)return t.name+' — the central, always-in-sync record list. Add, search, filter, edit, export (Excel) and print entries; every module that uses this data updates automatically.';
+  return 'Open this module to view and manage its tools — all data is shared live across the ERP.';
+}
 /* core/70_actions.js — STRICT action gate (Round 13). Generated by scripts/r13_gate.py.
    ACT_PERM[name] = list of module ids whose screens use this action; the dispatcher lets it run when ANY
    of them grants the current role view access. ACT_PUBLIC = core-rendered UI actions safe for any
@@ -2062,6 +2191,8 @@ fcPrintGo:['feeday'],
 fcSave:['feeday'],
 fdayExport:['feeday'],
 fdayPrint:['feeday'],
+daDefaults:['desigAccess'],
+daOpen:['desigAccess'],
 gpAdd:['gatePass'],
 gpPrint:['gatePass'],
 gpRet:['gatePass'],
@@ -2219,7 +2350,7 @@ const ACT_SELF=new Set(['crudAdd','crudDel','crudDup','crudEdit','crudExport','c
    to change the schema in a later release ADD a new step at the end and raise SCHEMA_VER — never edit an old step.
    New sample rows belong in tools/seed_patch.py, not here. */
 
-const SCHEMA_VER=12;
+const SCHEMA_VER=13;
 
 // Security defaults per role (used when a role is missing from DB.security or a key was added later).
 const SEC_DEFAULTS={
@@ -2344,6 +2475,17 @@ function migrate(){
   if(from<12){
     const tp=DB.perms.teacher||{};
     if((tp.libIssue||tp.libLog)&&!tp.libRpt){tp.libRpt={v:1,a:0,e:0,d:0,x:1};changed=true;}
+  }
+  // ---- v13: Round 28 — designation-based access. Every designation found in the Designations
+  //      master or on a staff record gets a default access profile (Principal = full, Accountant =
+  //      finance & accounts, Librarian = library, Front desk = front office, others admin-granted).
+  //      The admin edits profiles in System & Security → Designation Access.
+  if(from<13){
+    ensure(DB.meta,'desigAccess',{});
+    const desigs=new Set();
+    tbl('desig').forEach(d=>{if(d&&d.name)desigs.add(String(d.name).trim());});
+    tbl('staff').forEach(s=>{if(s&&s.desig)desigs.add(String(s.desig).trim());});
+    desigs.forEach(n=>{if(n&&!DB.meta.desigAccess[n]){DB.meta.desigAccess[n]=desigDefaultFor(n);changed=true;}});
   }
 if(DB.meta._schemaVer!==SCHEMA_VER){DB.meta._schemaVer=SCHEMA_VER;changed=true;}
   return changed;
@@ -3134,7 +3276,7 @@ ACT.attExportStud=()=>{
 };
 
 function scrAttStaff(){
-  $('#main').innerHTML='<div class="page-h"><div><h1>🧑‍🏫 Staff Attendance</h1><div class="sub">Same as students — pick a date → P-A-L-H chips • Holiday/Weekly-off calendar se auto mark • Payroll LOP isi data se</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('attStaff','e')?'<button class="btn btn-ghost" data-act="attAllPStaff">✔ All Present</button><button class="btn btn-pri" data-act="attSaveStaff">💾 Save attendance</button>':'<span class="badge b-mut">View only</span>')+'</div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🧑‍🏫 Staff Attendance</h1><div class="sub">Same as students — pick a date → P-A-L-H chips • holidays and weekly offs are marked automatically from the calendar • payroll LOP reads this same data</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('attStaff','e')?'<button class="btn btn-ghost" data-act="attAllPStaff">✔ All Present</button><button class="btn btn-pri" data-act="attSaveStaff">💾 Save attendance</button>':'<span class="badge b-mut">View only</span>')+'</div></div>'+
   '<div class="toolbar">'+
   '<button class="chip'+(ATT.smode==='day'?' on':'')+'" data-satmode="day">✏️ Mark (Daily)</button>'+
   '<button class="chip'+(ATT.smode==='reg'?' on':'')+'" data-satmode="reg">📅 Monthly Register</button>'+
@@ -3887,7 +4029,7 @@ GD('studash','Student Dashboard','🎓','Dashboards',{kpis:[
 
 
 
-// ================= PARENT PORTAL (parent role ka ghar-page) =================
+// ================= PARENT PORTAL (home page for the parent role) =================
 // Own children only (familyOf): attendance %, fee due + receipts, latest result, class timetable, homework.
 /* modules/discipline.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
    tables owned by other modules are read-only here. @owns: discCounsel, incidents, merits. @reads: (none).
@@ -4084,7 +4226,7 @@ ACT.mkExport=()=>{
 
 function scrReportCard(){
   const exams=tbl('exams').filter(inSession);
-  $('#main').innerHTML='<div class="page-h"><div><h1>🎓 Report Cards</h1><div class="sub">Auto total, %, grade, CGPA aur class rank — theory+practical, AB/ML included • print PDF with school header</div></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🎓 Report Cards</h1><div class="sub">Auto totals, %, grade, CGPA and class rank — theory+practical, AB/ML included • print PDF with school header</div></div></div>'+
   '<div class="toolbar"><select class="mini" id="rcExam">'+(exams.length?exams.map(e=>'<option>'+esc(e.name)+'</option>').join(''):'<option value="">— no exam in this session —</option>')+'</select><select class="mini" id="rcCls">'+dy().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select><span class="sp"></span><button class="btn btn-ghost" data-act="rcExport">📤 Export</button></div>'+
   '<div class="tbl-wrap"><table class="tbl" id="rcTbl"></table></div>';
   $('#rcExam').addEventListener('change',renderRC);$('#rcCls').addEventListener('change',renderRC);
@@ -4446,6 +4588,16 @@ M('feeday','Daily Collection Report','📅','Finance & Fees',()=>scrFeeDay());
 // month has started are billed, so a previous session never uses the current month's billing.
 function sessionStartYear(){const y=Number(String(SESS()).slice(0,4));return Number.isFinite(y)?y:NaN;}
 function monthsElapsed(){const y=sessionStartYear();if(!Number.isFinite(y))return 0;const d=new Date();return clamp((d.getFullYear()-y)*12+d.getMonth()-3+1,0,12);}
+// R29 — the period the billed amounts cover, printed on the receipt particulars: "Apr 2026 – Nov 2026"
+function sessPeriodLabel(){
+  const y=sessionStartYear();if(!Number.isFinite(y))return SESS();
+  const M=monthsElapsed();if(M<=0)return 'Apr '+y;
+  const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const mi=(3+M-1)%12,ye=y+Math.floor((3+M-1)/12);
+  return 'Apr '+y+' \u2013 '+MN[mi]+' '+ye;
+}
+// R29 — "2026-27" prints as the full "2026-2027" academic year on the receipt
+function academicYearLabel(){const x=String(SESS());const m=x.match(/^(\d{4})-(\d{2,4})$/);return m?m[1]+'-'+(Number(m[1])+1):x;}
 function planOf(stu){return tbl('feePlans').find(p=>inSession(p)&&p.name===stu.feesPlan)||null;}
 // Transport is charged by the student's route (Transport → Routes → fee); the plan value is only a fallback.
 function routeFee(stu){
@@ -4525,18 +4677,82 @@ function headBilled(s){
   }
   return b;
 }
-// Per-head REMAINING = billed - paid - concession; drives the Collect modal
+// Per-head concession ALREADY granted (posted feeDisc rows + sibling concession on tuition) —
+// R29: shown in the Collect modal and printed on the receipt so the fee details are complete.
+function headConc(s){
+  const adm=String(s.admNo),c={};
+  tbl('feeDisc').filter(r=>inSession(r)&&String(r.admNo)===adm).forEach(r=>{c[r.head]=(c[r.head]||0)+Number(r.amount||0);});
+  const sib=siblingDiscount(s);if(sib>0)c['Tuition Fee']=(c['Tuition Fee']||0)+sib;
+  return c;
+}
+// Per-head REMAINING = billed - paid - concession (single source: headConc); drives the Collect modal
 function headRemain(s){
-  const adm=String(s.admNo),b=headBilled(s),p={},dsc={};
+  const adm=String(s.admNo),b=headBilled(s),p={},conc=headConc(s);
   const HN=['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee','Late Fine','Other'];
   tbl('feeColl').filter(r=>inSession(r)&&String(r.admNo)===adm&&Number(r.amount||0)>0).forEach(r=>{
     const hs=r.heads||{};
     if(Object.keys(hs).length){Object.keys(hs).forEach(k=>{const h=HN[Number(k)]||(HN.includes(k)?k:null);if(h)p[h]=(p[h]||0)+Number(hs[k]||0);});}
     else p[r.head]=(p[r.head]||0)+Number(r.amount);
   });
-  tbl('feeDisc').filter(r=>inSession(r)&&String(r.admNo)===adm).forEach(r=>{dsc[r.head]=(dsc[r.head]||0)+Number(r.amount||0);});
-  const out={};Object.keys(b).forEach(h=>{out[h]=Math.max(0,Math.round(b[h]-(p[h]||0)-(dsc[h]||0)));});
+  const out={};Object.keys(b).forEach(h=>{out[h]=Math.max(0,Math.round(b[h]-(p[h]||0)-(conc[h]||0)));});
   return out;
+}
+// R29 — advance/excess: money paid (or conceded) BEYOND a head's billed amount. studentDue carries
+// it as an overall credit, but per-head remaining clamps at 0 and would silently lose it — so the
+// Collect modal offsets the excess across the heads (in billing order) and the prefill then sums
+// exactly to the student's overall due.
+function headAdvance(s){
+  const adm=String(s.admNo),b=headBilled(s),p={},conc=headConc(s);
+  const HN=['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee','Late Fine','Other'];
+  tbl('feeColl').filter(r=>inSession(r)&&String(r.admNo)===adm&&Number(r.amount||0)>0).forEach(r=>{
+    const hs=r.heads||{};
+    if(Object.keys(hs).length){Object.keys(hs).forEach(k=>{const h=HN[Number(k)]||(HN.includes(k)?k:null);if(h)p[h]=(p[h]||0)+Number(hs[k]||0);});}
+    else p[r.head]=(p[r.head]||0)+Number(r.amount);
+  });
+  let adv=0;Object.keys(b).forEach(h=>{const ex=Math.round((p[h]||0)+(conc[h]||0)-(b[h]||0));if(ex>0)adv+=ex;});
+  return adv;
+}
+function headDue(s){
+  const HR=headRemain(s),out={};
+  Object.keys(HR).forEach(h=>{out[h]=HR[h];});
+  let a=headAdvance(s);
+  ['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee'].forEach(h=>{
+    if(a>0&&out[h]>0){const t=Math.min(a,out[h]);out[h]-=t;a-=t;}
+  });
+  return out;
+}
+// R30 — period-scoped collection: the Collect modal can collect Monthly (the latest elapsed month),
+// Quarterly (the latest 3 months) or the Full session — Tuition and Transport scale with the months
+// in the period, one-time/term heads always show their full remaining amount.
+function periodMonths(mode){return mode==='Monthly'?1:mode==='Quarterly'?3:Math.max(1,monthsElapsed());}
+function monthLabelFromStart(k){ // label of the k-th month of the session (k=1 → "Apr 2026")
+  const y=sessionStartYear();if(!Number.isFinite(y))return '';
+  const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return MN[(3+k-1)%12]+' '+(y+Math.floor((3+k-1)/12));
+}
+function lastMonthsLabel(n){ // "Nov 2026" (n=1) / "Sep 2026 – Nov 2026" (n=3) for the latest n elapsed months
+  const M=monthsElapsed();if(M<=0)return 'Apr '+(sessionStartYear()||'');
+  const end=Math.min(M,12),start=Math.max(1,end-n+1);
+  return n<=1||start===end?monthLabelFromStart(end):monthLabelFromStart(start)+' \u2013 '+monthLabelFromStart(end);
+}
+function periodInfo(mode,qplan){const n=(qplan&&mode==='Monthly')?3:periodMonths(mode);return {months:n,label:mode==='session'?sessPeriodLabel():lastMonthsLabel(n)};}
+function headBilledPeriod(s,mode){
+  if(mode==='session'||!monthsElapsed())return headBilled(s);
+  const p=planOf(s);if(!p)return {};
+  const n=periodMonths(mode),M=monthsElapsed();
+  const quarterlyPlan=String(p.frequency||'Monthly')==='Quarterly';
+  // a quarterly plan bills in 3-month chunks — a 1-month window cannot exist, so it widens to the quarter
+  const months=quarterlyPlan?Math.max(3,n):n;
+  const tr=s.route?routeFee(s):0,tm=clamp(Number(DB.meta.feeTermMonths)||6,1,12);
+  const b={'Tuition Fee':0,'Annual Charges':0,'Admission Fee':0,'Exam Fee':0,'Activity Fee':0,'Transport Fee':0};
+  for(let k=Math.max(1,M-months+1);k<=M;k++){
+    const regular=quarterlyPlan?(k-1)%3===0:true,mult=quarterlyPlan?3:1;
+    if(regular){b['Tuition Fee']+=Number(p.tuition||0)*mult;b['Transport Fee']+=tr*mult;}
+    const termCharges=(Number(p.exam||0)+Number(p.activity||0));
+    if(k===1){if(termCharges){b['Exam Fee']+=Number(p.exam||0);b['Activity Fee']+=Number(p.activity||0);}}
+    else if((k-1)%tm===0&&termCharges){b['Exam Fee']+=Number(p.exam||0);b['Activity Fee']+=Number(p.activity||0);}
+  }
+  return b;
 }
 function studentDue(stu){
   const adm=String(stu.admNo);
@@ -4594,25 +4810,54 @@ ACT.fcOpen=el=>{
   const s=rowById(el.dataset.id,'students');if(!s)return toast('Student not found','bad');
   if(!canTouchStudent(s))return toast('Access denied — this student is outside your scope','bad');
   const d=studentDue(s),p=planOf(s),sch=feeSchedule(s);
-  const heads=['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee','Late Fine','Other'];
-  const HR=headRemain(s); // remaining per head — collected heads show as Paid (fee already collected must NOT repeat)
-  const pre={};['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee'].forEach(h=>{pre[h]=HR[h]||0;});
-  pre['Late Fine']=d.late;pre['Other']=0;
-  const concs=tbl('concTypes').filter(c=>c.status!=='off');
-  const chk=heads.map((h,i)=>{const a=Math.max(0,Math.round(Number(pre[h]||0)));const billed=HR[h]!==undefined;const paid=billed&&a<=0&&h!=='Late Fine'&&h!=='Other';const on=a>0&&h!=='Late Fine'&&h!=='Other';
-    return '<div style="display:grid;grid-template-columns:auto 1fr 112px;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px dashed var(--line)"><input type="checkbox" class="fcHCk" id="fcCk_'+i+'" data-i="'+i+'" data-h="'+esc(h)+'"'+(on?' checked':'')+' style="width:16px;height:16px;margin:0;cursor:pointer"><label for="fcCk_'+i+'" style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer">'+esc(h)+(paid?' <span class="badge b-ok">✓ Paid</span>':(billed&&a>0?' <span class="muted small" style="font-weight:400">due '+fmtMoney(a)+'</span>':''))+'</label><input type="number" class="fcHAmt" id="fcHA_'+i+'" data-i="'+i+'" value="'+a+'" min="0" style="width:100%;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"></div>';}).join('');
+  const HB=headBilled(s),HD=headDue(s),adv=headAdvance(s),HC=headConc(s);
+  // R29 — Particulars rows in the official receipt format: one row per fee head with
+  // Total Amount / Concession / Amount Received / Balance. Concession shows what this student
+  // has ALREADY received (posted concessions + sibling); type an extra amount to grant more.
+  // Prefill uses headDue — any advance/excess payment is offset first, so the prefill sums to the due.
   const modes=['Cash','Cheque','UPI','Card','Bank Transfer','Online Gateway'];
+  const concs=tbl('concTypes').filter(c=>c.status!=='off');
+  const dftMode=(p&&String(p.frequency||'Monthly')==='Quarterly')?'Quarterly':'Monthly';
+  // R30 — rows are rebuilt per collection period: Monthly (latest month) / Quarterly (latest 3
+  // months) / Full session. Tuition & Transport scale with the period ("fee kam-zyada"); one-time
+  // and term heads always show their full remaining so nothing becomes uncollectable.
+  const buildRows=(mode)=>{
+    const qplan=p&&String(p.frequency||'Monthly')==='Quarterly';
+    const PB=headBilledPeriod(s,mode),per=periodInfo(mode,qplan),rows=[];
+    ['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee'].forEach(h=>{
+      let billed=Math.round(PB[h]||0);
+      const hr=Math.round(HD[h]||0);
+      if(!billed&&h!=='Tuition Fee'&&h!=='Transport Fee'&&hr>0)billed=hr;
+      const paidAll=Math.max(0,Math.round((HB[h]||0)-hr-(HC[h]||0)));
+      if(mode==='session'?(billed>0||paidAll>0):(billed>0||hr>0))rows.push({h:h,billed:billed,conc:Math.round(HC[h]||0),hr:hr,recv:Math.min(billed,hr),ck:hr>0,manual:0});
+    });
+    if(d.late>0)rows.push({h:'Late Fine',billed:d.late,conc:0,hr:d.late,recv:d.late,ck:true,manual:0});
+    rows.push({h:'Other',billed:0,conc:0,hr:0,recv:0,ck:false,manual:1});
+    return {rows:rows,per:per};
+  };
+  const rowHtml=(r,i,perLbl)=>{
+    const label='<label style="display:flex;gap:8px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="fcHCk" id="fcCk_'+i+'" data-i="'+i+'" data-h="'+esc(r.h)+'"'+(r.ck?' checked':'')+' style="width:15px;height:15px;margin:0;cursor:pointer;flex:none"><span style="font-weight:600;white-space:nowrap">'+esc(r.h)+'</span>'+(r.manual?'<span class="badge b-mut">manual</span>':r.h==='Late Fine'?'<span class="badge b-warn">auto</span>':'<span class="muted small" style="white-space:nowrap">('+esc(perLbl)+')</span>')+(r.hr<=0&&!r.manual&&r.h!=='Late Fine'?' <span class="badge b-ok">✓ cleared</span>':'')+'</label>';
+    return '<tr><td class="c">'+(i+1)+'</td><td>'+label+'</td>'+
+    '<td class="num">'+fmtMoney(r.billed)+'</td>'+
+    '<td style="text-align:right;padding:4px"><input type="number" class="fcHCnc" id="fcHC_'+i+'" data-i="'+i+'" value="0" min="0" placeholder="'+(r.conc>0?'given '+fmtMoney(r.conc):'0')+'" style="width:100%;min-width:96px;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"></td>'+
+    '<td style="text-align:right;padding:4px"><input type="number" class="fcHAmt" id="fcHA_'+i+'" data-i="'+i+'" value="'+r.recv+'" min="0"'+(r.ck?'':' disabled')+' style="width:100%;min-width:96px;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"></td>'+
+    '<td class="num"><b id="fcBal_'+i+'">—</b></td></tr>';
+  };
+  const totalsHtml=()=>'<tr style="background:#eef2f7"><td colspan="2" style="text-align:right;font-weight:800">Total Amount</td><td class="num" id="fcTotB" style="font-weight:800">0</td><td class="num" id="fcTotC" style="font-weight:800;color:#047857">0</td><td class="num" id="fcTotR" style="font-weight:800">0</td><td class="num" id="fcTotBal" style="font-weight:800">0</td></tr>';
+  let rows=[];
   openModal({title:'💳 Collect Fee — '+esc(s.name)+' ('+esc(s.class)+')',wide:true,
-    body:'<div class="kv" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px"><div><span>Due</span><b style="color:'+(d.due>0?'var(--bad)':'var(--ok)')+'">'+fmtMoney(d.due)+'</b></div><div><span>Billed</span><b>'+fmtMoney(d.total)+'</b></div><div><span>Paid</span><b>'+fmtMoney(d.paid)+'</b></div><div><span>Late fine</span><b>'+fmtMoney(d.fine+d.late)+'</b></div></div>'+
+    body:'<div class="kv" style="grid-template-columns:repeat(5,1fr);margin-bottom:12px"><div><span>Due</span><b style="color:'+(d.due>0?'var(--bad)':'var(--ok)')+'">'+fmtMoney(d.due)+'</b></div><div><span>Billed</span><b>'+fmtMoney(d.total)+'</b></div><div><span>Paid</span><b>'+fmtMoney(d.paid)+'</b></div><div><span>Concession</span><b style="color:#047857">'+fmtMoney(d.disc+d.sib)+'</b></div><div><span>Late fine</span><b>'+fmtMoney(d.fine+d.late)+'</b></div></div>'+
     (sch.length?'<details class="small muted mb" style="margin-bottom:10px"><summary style="cursor:pointer">Instalments so far ('+sch.length+')</summary>'+sch.map(x=>'<div>'+esc(x.dueDate)+' — '+esc(x.label)+' — '+fmtMoney(x.amount)+'</div>').join('')+'</details>':'')+
+    '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label style="font-weight:800;font-size:13px">Collection period</label><select id="fcPeriod" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);font-weight:600;background:#fff"><option value="Monthly"'+(dftMode==='Monthly'?' selected':'')+'>Monthly — 1 month</option><option value="Quarterly"'+(dftMode==='Quarterly'?' selected':'')+'>Quarterly — 3 months</option><option value="session"'+(dftMode==='session'?' selected':'')+'>Full session (Apr – Mar)</option></select><span class="small muted" id="fcPerLbl"></span></div>'+
+    '<div class="tbl-wrap" style="border:1px solid var(--line);border-radius:10px;margin-bottom:12px"><table class="tbl" style="margin:0"><thead><tr><th style="width:34px">SR.No</th><th>Particulars</th><th class="num" style="width:110px">Total Amount</th><th style="text-align:center;width:118px">Concession</th><th style="text-align:center;width:118px">Amount Received</th><th class="num" style="width:100px">Balance</th></tr></thead><tbody id="fcPBody"></tbody></table></div>'+
+    '<p class="small muted" style="margin:-6px 0 12px">ℹ️ <b>Concession column:</b> the placeholder shows what this student has already received (approved concessions + sibling). Type an amount to grant more right here — it is posted to the Concessions register and prints on the receipt. A concession without any payment is fine: untick the head, enter only the concession. The <b>Collection period</b> switch (Monthly / Quarterly / Full session) scales Tuition &amp; Transport with the months selected — pick it and the amounts adjust instantly; the Balance column is the overall remaining for that head. Picking a <b>Concession type</b> fills its amount automatically for the current period.'+(adv>0?' <b>Advance / excess already paid: −'+fmtMoney(adv)+'</b> (offset above, so the prefill equals the due).':'')+'</p>'+
     '<div class="frm" style="grid-template-columns:1fr 1fr;gap:16px">'+
     '<div>'+
     '<div class="f"><label>Type</label><select id="fcType"><option>Payment</option><option>Refund</option></select></div>'+
-    '<div class="f fc-pay"><label>Fee Heads — checklist (tick the heads you are collecting; amounts editable; sum = Gross)</label><div style="border:1px solid var(--line);border-radius:10px;max-height:320px;overflow:auto">'+chk+'</div></div>'+
-    '<div class="f fc-refund hidden"><label>Fee Head</label><select id="fcRHead">'+heads.map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
+    '<div class="f fc-pay"><label>Concession type (auto-fills the Concession column — still editable)</label><select id="fcConc" style="width:100%;padding:7px 8px;border-radius:8px"><option value="">— None (manual amounts above) —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'" data-head="'+esc(c.head||'Tuition Fee')+'">'+esc(c.name)+' ('+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val)+' fixed')+' • '+esc(c.head||'Tuition Fee')+')</option>').join('')+'</select><p class="hint">Percent types fill the % of the head billed so far (minus what is already given); fixed types fill the flat value. New types: Master Control → Concession Types.</p></div>'+
+    '<div class="fc-pay" style="background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between"><span class="small muted">Amount received now (ticked heads)</span><b id="fcGross">₹0</b></div><div style="display:flex;justify-content:space-between"><span class="small muted">Concession granted now</span><b id="fcConcV" style="color:#047857">−₹0</b></div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:5px;padding-top:6px"><span><b>NET RECEIVED</b></span><b id="fcNet" style="color:var(--pri);font-size:16px">₹0</b></div></div>'+
+    '<div class="f fc-refund hidden"><label>Fee Head</label><select id="fcRHead">'+['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee','Late Fine','Other'].map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
     '<div class="f fc-refund hidden"><label>Refund Amount</label><input id="fcRAmt" type="number" min="0"><p class="hint">Refund cannot exceed the amount paid.</p></div>'+
-    '<div class="f fc-pay"><label>Concession</label><div style="display:flex;gap:8px;align-items:stretch"><select id="fcConc" style="flex:1;padding:7px 8px;border-radius:8px"><option value="">— None —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'">'+esc(c.name)+' ('+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val)+' fixed')+' • '+esc(c.head||'Tuition Fee')+')</option>').join('')+'</select><input id="fcConcAmt" type="number" min="0" value="0" style="width:118px;text-align:right;padding:7px 8px;border:1px solid var(--line);border-radius:8px"></div><p class="hint">The amount auto-applies from the selected concession type (Percent = % of gross, Fixed = flat). New types: Master Control → Concession Types. The amount can also be edited manually.</p></div>'+
-    '<div class="fc-pay" style="background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between"><span class="small muted">Gross (sum of the ticked fee heads)</span><b id="fcGross">₹0</b></div><div style="display:flex;justify-content:space-between"><span class="small muted">Concession</span><b id="fcConcV" style="color:#047857">−₹0</b></div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:5px;padding-top:6px"><span><b>NET PAYABLE</b></span><b id="fcNet" style="color:var(--pri);font-size:16px">₹0</b></div></div>'+
     '</div>'+
     '<div>'+
     '<div class="f"><label>Date</label><input id="fcDate" type="date" value="'+today()+'" max="'+today()+'"></div>'+
@@ -4622,23 +4867,93 @@ ACT.fcOpen=el=>{
     '<div class="f fc-cheq hidden"><label>Bank Name</label><input id="fcBank"></div>'+
     '<div class="f fc-cheq hidden"><label>Branch</label><input id="fcBranch"></div>'+
     '<div class="f"><label>Note</label><input id="fcNote"></div>'+
-    (p?'<p class="small muted mt8">Plan '+esc(p.name)+': Tuition '+fmtMoney(p.tuition)+'/mo ('+esc(p.frequency||'Monthly')+') • Annual '+fmtMoney(p.annual)+' • Admission '+fmtMoney(p.admission)+' • Exam '+fmtMoney(p.exam)+' • Activity '+fmtMoney(p.activity)+(s.route?' • Transport '+fmtMoney(routeFee(s))+' ('+esc(s.route)+')':'')+(d.sib?' • <b style="color:var(--ok)">Sibling concession '+fmtMoney(d.sib)+'</b> (auto, rules se)':'')+'</p>':'<p class="small" style="color:var(--warn)">⚠ No fee plan assigned — set feesPlan in Students Master.</p>')+
+    (p?'<p class="small muted mt8">Plan '+esc(p.name)+': Tuition '+fmtMoney(p.tuition)+'/mo ('+esc(p.frequency||'Monthly')+') • Annual '+fmtMoney(p.annual)+' • Admission '+fmtMoney(p.admission)+' • Exam '+fmtMoney(p.exam)+' • Activity '+fmtMoney(p.activity)+(s.route?' • Transport '+fmtMoney(routeFee(s))+' ('+esc(s.route)+')':'')+(d.sib?' • <b style="color:var(--ok)">Sibling concession '+fmtMoney(d.sib)+'</b> (auto — from the fee rules)':'')+'</p>':'<p class="small" style="color:var(--warn)">⚠ No fee plan assigned — set feesPlan in Students Master.</p>')+
     '</div></div>',
     footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="fcSave" data-id="'+esc(s.id)+'">✔ Save & Receipt</button>',
     onMount(ov){
-      let concTouched=false;
       const recalc=()=>{
-        let gross=0;
-        $$('.fcHCk',ov).forEach(c=>{if(c.checked)gross+=Number($('#fcHA_'+c.dataset.i,ov).value)||0;});
-        const co=$('#fcConc',ov),opt=co.value?co.selectedOptions[0]:null;
-        let ca=Number($('#fcConcAmt',ov).value)||0;
-        if(opt&&!concTouched){const val=Number(opt.dataset.val||0);ca=opt.dataset.ctype==='Fixed'?Math.min(val,gross):Math.round(gross*val/100);if(!(ca>0))ca=0;$('#fcConcAmt',ov).value=ca;}
-        if(ca>gross)ca=gross;if(ca<0)ca=0;
-        $('#fcGross',ov).textContent=fmtMoney(gross);$('#fcConcV',ov).textContent='−'+fmtMoney(ca);$('#fcNet',ov).textContent=fmtMoney(Math.max(0,gross-ca));
+        let tB=0,tC=0,tR=0,tBal=0,recvNow=0,concNow=0;
+        rows.forEach((r,i)=>{
+          const ck=$('#fcCk_'+i,ov).checked;
+          $('#fcHA_'+i,ov).disabled=!ck;
+          const recv=ck?(Math.round(Number($('#fcHA_'+i,ov).value)||0)):0;
+          const cnc=Math.max(0,Math.round(Number($('#fcHC_'+i,ov).value)||0));
+          const bal=r.manual?NaN:Math.round(r.hr-cnc-recv);
+          const balEl=$('#fcBal_'+i,ov);
+          balEl.textContent=r.manual?'—':(bal<0?'−'+fmtMoney(-bal):fmtMoney(bal));
+          balEl.style.color=bal<0?'var(--bad)':(bal===0?'var(--ok)':'inherit');
+          tB+=r.billed;tC+=r.conc+cnc;tR+=recv;if(!r.manual)tBal+=bal;
+          recvNow+=recv;concNow+=cnc;
+        });
+        $('#fcTotB',ov).textContent=fmtMoney(tB);$('#fcTotC',ov).textContent=fmtMoney(tC);$('#fcTotR',ov).textContent=fmtMoney(tR);$('#fcTotBal',ov).textContent=fmtMoney(tBal);
+        $('#fcGross',ov).textContent=fmtMoney(recvNow);$('#fcConcV',ov).textContent='−'+fmtMoney(concNow);$('#fcNet',ov).textContent=fmtMoney(recvNow);
       };
-      $$('.fcHCk,.fcHAmt',ov).forEach(x=>{x.addEventListener('change',recalc);x.addEventListener('input',recalc);});
-      $('#fcConc',ov).addEventListener('change',()=>{concTouched=false;recalc();});
-      $('#fcConcAmt',ov).addEventListener('input',()=>{concTouched=true;recalc();});
+      const concMath=(r,opt)=>{
+        const val=Number(opt.dataset.val||0);
+        const amt=String(opt.dataset.ctype)==='Fixed'?Math.min(val,r.hr):Math.max(0,Math.round(r.billed*val/100)-r.conc);
+        return Math.min(amt,r.hr);
+      };
+      // R31 — concession and Amount Received must never fight: whenever the concession of a head
+      // changes, its Amount Received is pulled down to (remaining − concession) so the pair can
+      // never exceed the remaining due — no negative balances, no over-collection.
+      const clampRecv=(i)=>{
+        const r=rows[i];if(!r||r.manual)return;
+        const ckEl=$('#fcCk_'+i,ov);if(!ckEl||!ckEl.checked)return;
+        const ha=$('#fcHA_'+i,ov);
+        const cnc=Math.max(0,Math.round(Number($('#fcHC_'+i,ov).value)||0));
+        const cap=Math.max(0,Math.round(r.hr-cnc));
+        if((Math.round(Number(ha.value)||0))>cap)ha.value=cap;
+      };
+      const restoreRecv=(i)=>{
+        const r=rows[i];if(!r||r.manual)return;
+        const ckEl=$('#fcCk_'+i,ov);if(!ckEl||!ckEl.checked)return;
+        $('#fcHA_'+i,ov).value=Math.min(r.recv,r.hr);
+      };
+      // R30/R31 — concession auto: picking a type fills the amount on the CURRENT period base and
+      // re-adjusts Amount Received automatically; switching types resets only its own head (manual
+      // entries on other heads survive); clearing the type restores the prefill; switching the
+      // period re-applies the type.
+      let lastAutoHead=null;
+      const autoConcAll=()=>{
+        const co=$('#fcConc',ov),opt=co.value?co.selectedOptions[0]:null;
+        if(!opt||!opt.value){
+          if(lastAutoHead!==null){const pi=rows.findIndex(x=>x.h===lastAutoHead&&!x.manual);
+            if(pi>=0){$('#fcHC_'+pi,ov).value=0;restoreRecv(pi);}}
+          lastAutoHead=null;recalc();return;
+        }
+        const head=opt.dataset.head;
+        const ri=rows.findIndex(x=>x.h===head&&!x.manual);
+        if(ri<0)return toast('This concession type applies to '+head+' — that head has no billed row for this student','bad');
+        if(lastAutoHead!==null&&lastAutoHead!==head){const pi=rows.findIndex(x=>x.h===lastAutoHead&&!x.manual);
+          if(pi>=0){$('#fcHC_'+pi,ov).value=0;restoreRecv(pi);}}
+        lastAutoHead=head;
+        const amt=concMath(rows[ri],opt);
+        $('#fcHC_'+ri,ov).value=amt>0?amt:0;
+        clampRecv(ri);
+        recalc();
+      };
+      const autoConcRow=(i)=>{
+        const co=$('#fcConc',ov),opt=co.value?co.selectedOptions[0]:null;
+        if(!opt||!opt.value||!rows[i]||rows[i].manual||rows[i].h!==opt.dataset.head)return;
+        lastAutoHead=rows[i].h;
+        const amt=concMath(rows[i],opt);
+        $('#fcHC_'+i,ov).value=amt>0?amt:0;
+        clampRecv(i);
+        recalc();
+      };
+      const render=(mode)=>{
+        const built=buildRows(mode);rows=built.rows;
+        $('#fcPeriod',ov).dataset.label=built.per.label;
+        $('#fcPerLbl',ov).textContent='Period: '+built.per.label+(adv>0?' • advance −'+fmtMoney(adv)+' already offset':'');
+        $('#fcPBody',ov).innerHTML=rows.map((r,i)=>rowHtml(r,i,built.per.label)).join('')+totalsHtml();
+        $$('.fcHCk',ov).forEach(c=>c.addEventListener('change',recalc));
+        $$('.fcHAmt',ov).forEach(x=>{x.addEventListener('change',recalc);x.addEventListener('input',recalc);});
+        $$('.fcHCnc',ov).forEach(x=>{x.addEventListener('change',()=>{clampRecv(Number(x.dataset.i));recalc();});x.addEventListener('input',recalc);});
+        $$('.fcHCnc',ov).forEach(x=>x.addEventListener('focus',()=>autoConcRow(Number(x.dataset.i))));
+        recalc();
+      };
+      $('#fcPeriod',ov).addEventListener('change',()=>{render($('#fcPeriod',ov).value);if($('#fcConc',ov).value)autoConcAll();});
+      $('#fcConc',ov).addEventListener('change',autoConcAll);
       $('#fcType',ov).addEventListener('change',()=>{const r=$('#fcType',ov).value==='Refund';
         $$('.fc-pay',ov).forEach(x=>x.classList.toggle('hidden',r));$$('.fc-refund',ov).forEach(x=>x.classList.toggle('hidden',!r));});
       $('#fcMode',ov).addEventListener('change',()=>{const ch=$('#fcMode',ov).value==='Cheque';
@@ -4648,7 +4963,7 @@ ACT.fcOpen=el=>{
         const ui={h:$('#fcIfscH',ov),bank:$('#fcBank',ov),branch:$('#fcBranch',ov)};
         if(!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v)){ui.h.textContent='Enter an 11-digit IFSC — the bank + branch auto-fill instantly (all-India IFSC lookup).';ui.h.style.color='';return;}
         ifscLookup(v,ui);});
-      recalc();
+      render(dftMode);
     }});
 };
 
@@ -4675,16 +4990,20 @@ ACT.fcSave=el=>{
     row={id:uid('fc'),ses:SESS(),recNo:nextNo('REC'),admNo:s.admNo,name:s.name,class:s.class,date:date,head:$('#fcRHead',ov).value,amount:-amtAbs,mode:mode,ref:ref,type:'Refund',by:ME.name,note:$('#fcNote',ov).value};
     auditTxt='−₹'+amtAbs+' '+mode+' refund to '+s.name;notifyTxt='Fee refunded: '+fmtMoney(amtAbs);
   }else{
-    // multi-head collection: tick kiye heads + amounts → gross; concession; net received
-    const HR2=headRemain(s);const HEADNAMES=['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee'];
-    const over=$$('.fcHCk',ov).find(c=>{if(!c.checked)return false;const hn=HEADNAMES[Number(c.dataset.i)];if(hn===undefined)return false;const a=Math.round(Number($('#fcHA_'+c.dataset.i,ov).value)||0);return a>0&&HR2[hn]!==undefined&&a>HR2[hn];});
-    if(over){const hn=HEADNAMES[Number(over.dataset.i)];return toast('❌ '+hn+': ₹'+fmtMoney(Number($('#fcHA_'+over.dataset.i,ov).value))+' is more than the remaining ₹'+fmtMoney(HR2[hn])+' — this head is already partly collected. Enter an amount up to the remaining due.','bad');}
-    const headsO={};$$('.fcHCk',ov).forEach(c=>{if(c.checked){const a=Math.round(Number($('#fcHA_'+c.dataset.i,ov).value)||0);if(a>0)headsO[c.dataset.h]=a;}});
+    // R29 — particulars-table collection: Amount Received per head (the money actually taken now)
+    // + an optional extra Concession per head (posted to the Concessions register, printed on the receipt).
+    const HD2=headDue(s);
+    const rowStates=$$('.fcHCk',ov).map(c=>{
+      const i=c.dataset.i,h=c.dataset.h;
+      return {h:h,ck:c.checked,recv:c.checked?Math.round(Number($('#fcHA_'+i,ov).value)||0):0,cnc:Math.max(0,Math.round(Number($('#fcHC_'+i,ov).value)||0))};
+    });
+    const bad=rowStates.find(r=>{if(r.h==='Other')return false;const hr=HD2[r.h];if(hr===undefined)return false;return (r.recv+r.cnc)>hr;});
+    if(bad)return toast('❌ '+bad.h+': received '+fmtMoney(bad.recv)+' + concession '+bad.cnc+' is more than the remaining '+fmtMoney(HD2[bad.h])+' for this head.','bad');
+    const headsO={};rowStates.forEach(r=>{if(r.ck&&r.recv>0)headsO[r.h]=r.recv;});
+    const concsO={};rowStates.forEach(r=>{if(r.cnc>0)concsO[r.h]=r.cnc;});
     const gross=Object.values(headsO).reduce((a,b)=>a+b,0);
-    if(!gross)return toast('Tick at least one fee head (amount > 0)','bad');
-    let concAmt=Math.round(Number($('#fcConcAmt',ov).value)||0);if(concAmt<0)concAmt=0;if(concAmt>gross)concAmt=gross;
-    const concName=$('#fcConc',ov).value||'';
-    const net=gross-concAmt;if(net<0)return toast('Concession cannot exceed gross','bad');
+    const concTotal=Object.values(concsO).reduce((a,b)=>a+b,0);
+    if(!gross&&!concTotal)return toast('Enter an Amount Received on at least one head (or a concession to grant)','bad');
     if(mode==='Online Gateway'&&!ref)return toast('Gateway / bank transaction reference is required','bad');
     const before=studentDue(s);
     // 1) post the calculated late fine so the receipt balance is complete
@@ -4692,12 +5011,30 @@ ACT.fcSave=el=>{
       tbl('fine').unshift({id:uid('fn'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,amount:before.late,type:'Late fee',reason:'Late fee (auto) — instalments up to '+monthsElapsed(),date:today(),auto:1,fineUpto:monthsElapsed()});
       audit('ADD','fine',s.admNo,'late fine ₹'+before.late+' (auto)');
     }
-    // 2) receipt (amount = net received; gross + concession are broken down on the receipt)
-    row={id:uid('fc'),ses:SESS(),recNo:nextNo('REC'),admNo:s.admNo,name:s.name,class:s.class,date:date,head:Object.keys(headsO).join(', '),heads:headsO,gross:gross,concName:concName,concAmt:concAmt,amount:net,mode:mode,ref:ref,type:'Payment',by:ME.name,note:$('#fcNote',ov).value};
+    // 2) concession-only grant (no money taken): post the concession rows, no receipt
+    if(!gross&&concTotal>0){
+      const concName=$('#fcConc',ov).value||'On-the-spot';
+      Object.keys(concsO).forEach(h=>{
+        tbl('feeDisc').unshift({id:uid('fd'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,head:h,amount:concsO[h],type:concName,reason:'Granted at fee collection ('+date+')',approvedBy:ME.name,date:date});
+      });
+      audit('ADD','feeDisc',s.admNo,'concession '+concName+' −'+fmtMoney(concTotal)+' from '+s.name+' (heads: '+Object.keys(concsO).join(', ')+') — no payment collected');
+      notify('Concession granted: '+fmtMoney(concTotal),s.name+' ('+s.class+') — no payment collected','Fee','adm:'+s.admNo);
+      save();closeModal();rerender();toast('Concession granted ✓ — fee details updated (no payment collected)','ok');
+      return;
+    }
+    // 3) receipt (amount = money received; concessions are posted below and print per head)
+    const concName=$('#fcConc',ov).value||'';
+    const recNo=nextNo('REC');
+    const perSel=$('#fcPeriod',ov);
+    const perLbl=(perSel&&perSel.dataset.label)?perSel.dataset.label:sessPeriodLabel();
+    Object.keys(concsO).forEach(h=>{
+      tbl('feeDisc').unshift({id:uid('fd'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,head:h,amount:concsO[h],type:concName||'On-the-spot',reason:'Granted at fee collection (receipt '+recNo+', period '+perLbl+')',approvedBy:ME.name,date:date});
+    });
+    row={id:uid('fc'),ses:SESS(),recNo:recNo,admNo:s.admNo,name:s.name,class:s.class,date:date,head:Object.keys(headsO).join(', '),heads:headsO,gross:gross,concs:concsO,concName:concName,concAmt:concTotal,amount:gross,period:perLbl,periodMode:perSel?perSel.value:'session',mode:mode,ref:ref,type:'Payment',by:ME.name,note:$('#fcNote',ov).value};
     if(isChq){row.ifsc=($('#fcIfsc',ov).value||'').toUpperCase().trim();row.bank=$('#fcBank',ov).value.trim();row.branch=$('#fcBranch',ov).value.trim();}
-    amtAbs=net;
-    auditTxt='₹'+net+' '+mode+' from '+s.name+' (heads: '+Object.keys(headsO).join(', ')+(concAmt?', concession −'+fmtMoney(concAmt)+(concName?' '+concName:''):'')+')';
-    notifyTxt='Fee received: '+fmtMoney(net)+(concAmt?' (concession −'+fmtMoney(concAmt)+')':'');
+    amtAbs=gross;
+    auditTxt='₹'+gross+' '+mode+' from '+s.name+' (heads: '+Object.keys(headsO).join(', ')+(concTotal?', concession −'+fmtMoney(concTotal)+(concName?' '+concName:''):'')+')';
+    notifyTxt='Fee received: '+fmtMoney(gross)+(concTotal?' (concession −'+fmtMoney(concTotal)+')':'');
   }
   tbl('feeColl').unshift(row);
   row.balanceAfter=studentDue(s).due;
@@ -4742,19 +5079,61 @@ function schoolHeaderHTML(){
   const logo=s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="" style="width:54px;height:54px;object-fit:contain">':'<div style="width:54px;height:54px;border-radius:12px;background:#1e1b4b;color:#fff;font-weight:800;font-size:24px;display:flex;align-items:center;justify-content:center">'+esc(s.logo||'S')+'</div>';
   return '<div style="display:flex;gap:12px;align-items:center;text-align:left">'+logo+'<div><h2 style="margin:0">'+esc(s.name)+'</h2>'+(s.affNo?'<div class="small">Affiliation No. '+esc(s.affNo)+(s.board?' • '+esc(s.board):'')+'</div>':'')+'<div class="small muted">'+esc([s.addr,s.pin].filter(Boolean).join(' - '))+(s.phone?' • '+esc(s.phone):'')+(s.email?' • '+esc(s.email):'')+'</div></div></div>';
 }
-function receiptHTML(row,nd){
+// R29 — professional fee receipt in the official school format: centered header with the copy tag
+// top-right, two-column info block (Transaction ID / student / father / mother / unique ID |
+// transaction date / receipt no / admission no / class / academic year), the particulars table
+// (SR.No | Particulars | Total Amount | Concession | Amount Received | Balance per fee head),
+// the payment line, Cashier / Manager sign-off and the parents' note.
+// Per-head Total and Concession come LIVE from the billing engine (headBilled/headConc), so the
+// receipt always shows the complete fee details including every concession the student has received.
+function receiptHTML(row,nd,copyLbl){
   const s=DB.meta.school,refund=row.type==='Refund'||Number(row.amount)<0;
-  const bal=nd?nd.due:(row.balanceAfter==null?null:Number(row.balanceAfter));
-  return '<div class="prt-doc"><div class="c">'+schoolHeaderHTML()+'</div><hr class="hr"><p class="c"><b>'+(refund?'FEE REFUND RECEIPT':'FEE RECEIPT')+' — '+esc(row.recNo)+'</b></p>'+
-  '<table><tr><th>Student</th><td>'+esc(row.name)+' ('+esc(row.admNo)+')</td><th>Class</th><td>'+esc(row.class)+'</td></tr>'+
-  '<tr><th>Fee Head</th><td>'+esc(row.head)+'</td><th>Date</th><td>'+fmtDate(row.date)+'</td></tr>'+
-  '<tr><th>'+(refund?'Refund Amount':'Paid Amount')+'</th><td><b>'+fmtMoney(Math.abs(Number(row.amount)))+'</b></td><th>Payment Mode</th><td>'+esc(row.mode)+(row.ref?' • '+esc(row.ref):'')+(row.ifsc?'<br><span class="small">IFSC '+esc(row.ifsc)+(row.bank?' • '+esc(row.bank)+(row.branch?' • '+esc(row.branch):''):'')+'</span>':'')+'</td></tr>'+
-  '<tr><th>Balance Due</th><td><b>'+(bal==null?'—':fmtMoney(bal))+'</b></td><th>Session</th><td>'+esc(row.ses||SESS())+'</td></tr></table>'+
-  (!refund&&row.heads?'<div style="margin-top:8px"><b class="small">Fee heads breakdown</b><table style="margin-top:4px">'+Object.entries(row.heads).map(([h,a])=>'<tr><td>'+esc(h)+'</td><td style="text-align:right;width:130px">'+fmtMoney(a)+'</td></tr>').join('')+(Number(row.concAmt||0)>0?'<tr><td>Concession'+(row.concName?' — '+esc(row.concName):'')+'</td><td style="text-align:right;color:#047857">−'+fmtMoney(row.concAmt)+'</td></tr><tr><td><b>Gross</b></td><td style="text-align:right"><b>'+fmtMoney(row.gross)+'</b></td></tr>':'')+'</table></div>':'')+
-  (bal===0?'<p class="c" style="margin:8px 0"><b style="color:#047857;border:2px solid #047857;border-radius:8px;padding:3px 10px;letter-spacing:1px">PAID IN FULL</b></p>':'')+
-  '<p class="small muted">'+(row.note?'Note: '+esc(row.note):'')+(row.by?' • Received by '+esc(row.by):'')+'</p>'+
-  sigBlockHTML('feeReceipt',[{label:'Receiver',staff:null}],'Authorised Signatory')+
-  '<p class="c small" style="margin-top:14px">Computer generated receipt • '+esc(s.name)+' • Session '+esc(SESS())+'</p></div>';
+  const stu=rowById(row.admNo,'students');
+  const m2=v=>Number(v||0).toFixed(2);
+  const tag=copyLbl?'<div style="text-align:right;margin:-2px 0 2px"><span style="border:1px dashed #64748b;border-radius:5px;padding:1px 8px;font-size:9.5px;color:#475569">'+esc(copyLbl)+'</span></div>':'';
+  const logo=s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="" style="width:46px;height:46px;object-fit:contain">':'<div style="width:46px;height:46px;border-radius:10px;background:#1e1b4b;color:#fff;font-weight:800;font-size:20px;display:flex;align-items:center;justify-content:center">'+esc(s.logo||'S')+'</div>';
+  const head='<div style="display:flex;align-items:center;gap:14px">'+logo+'<div style="flex:1;text-align:center"><div style="font-size:21px;font-weight:800;letter-spacing:.4px">'+esc(s.name)+'</div><div style="font-size:11.5px;font-weight:600">'+esc([s.addr,s.city,s.pin].filter(Boolean).join(', '))+'</div>'+(s.board||s.affNo?'<div class="small muted">'+esc([s.board,s.affNo?('Affiliation No. '+s.affNo):''].filter(Boolean).join(' • '))+'</div>':'')+'</div><div style="width:46px;flex:none"></div></div>';
+  const gi=(l,v)=>'<div style="display:flex;gap:6px;padding:2.5px 0"><span style="width:200px;font-weight:700;flex:none">'+esc(l)+'</span><span>:</span><span style="flex:1">'+esc(v==null||v===''?'—':String(v))+'</span></div>';
+  let rowsHtml='',tB=0,tC=0,tR=0,tBal=0,n=0,tEarlier=0;const earlierParts=[];
+  if(!refund&&row.heads&&stu){
+    // R32 — receipt Balance = the TRUE remaining after this receipt (advance-adjusted headDue),
+    // exactly what the Collect modal showed. Earlier payments and the advance are spelled out in a
+    // reconciliation note so Total − Concession − Received − earlier − advance = Balance on paper.
+    const B=headBilled(stu),HC=headConc(stu),HDp=headDue(stu),HRp=headRemain(stu),per=row.period||sessPeriodLabel();
+    Object.keys(row.heads).forEach(h=>{
+      const recv=Math.round(row.heads[h]||0);
+      const billed=(h==='Late Fine'&&B[h]===undefined)?recv:Math.round(B[h]||0);
+      const conc=Math.round(HC[h]||0);
+      const rem=HRp[h]===undefined?null:Math.round(HRp[h]||0);
+      const due=HDp[h]===undefined?(h==='Late Fine'?0:null):Math.round(HDp[h]||0);
+      if(rem!=null){const earlier=Math.max(0,Math.round(billed-rem-conc)-recv);
+        if(earlier>0){tEarlier+=earlier;earlierParts.push(h+' '+m2(earlier));}}
+      tB+=billed;tC+=conc;tR+=recv;if(due!=null)tBal+=Math.max(0,due);
+      rowsHtml+='<tr><td class="c">'+(++n)+'</td><td>'+esc(h)+(h==='Late Fine'?'':' ( '+esc(per)+' )')+'</td><td style="text-align:right">'+m2(billed)+'</td><td style="text-align:right">'+m2(conc)+'</td><td style="text-align:right">'+m2(recv)+'</td><td style="text-align:right">'+(due==null?'—':m2(Math.max(0,due)))+'</td></tr>';
+    });
+  }else{
+    const hs=row.heads||{[row.head||'Fee']:Math.abs(Number(row.amount))};
+    Object.keys(hs).forEach(h=>{const recv=Math.round(hs[h]||0);tR+=recv;rowsHtml+='<tr><td class="c">'+(++n)+'</td><td>'+esc(h)+'</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">'+m2(recv)+'</td><td style="text-align:right">—</td></tr>';});
+  }
+  const totalRow='<tr style="background:#eef2f7;font-weight:800"><td colspan="2" style="text-align:right">Total Amount</td><td style="text-align:right">'+m2(tB)+'</td><td style="text-align:right">'+m2(tC)+'</td><td style="text-align:right">'+m2(tR)+'</td><td style="text-align:right">'+m2(tBal)+'</td></tr>';
+  const sig=sigBlockHTML('feeReceipt',[],null);
+  return '<div class="prt-doc">'+tag+head+
+  '<p class="c" style="margin:10px 0 4px"><b style="font-size:16px;letter-spacing:1.5px">'+(refund?'FEE REFUND RECEIPT':'FEE RECEIPT')+'</b></p>'+
+  '<div style="border-top:1px dashed #475569;margin:2px 0 10px"></div>'+
+  '<div style="display:flex;gap:26px;margin:0 0 10px"><div style="flex:1">'+
+  gi('Transaction ID',row.ref||row.recNo)+gi('Name of the student',row.name)+gi('Father Name',stu&&stu.father)+gi('Mother Name',stu&&stu.mother)+gi('Unique ID / Enrollment Code',row.admNo)+
+  '</div><div style="flex:1">'+
+  gi('Transaction Date',fmtDate(row.date))+gi('Receipt No.',row.recNo)+gi('Admission No',row.admNo)+gi('Class',row.class)+gi('Academic Year',academicYearLabel())+
+  '</div></div>'+
+  '<table style="margin:0 0 8px"><thead><tr><th style="width:34px">SR.No</th><th>Particulars</th><th style="text-align:right;width:110px">Total Amount</th><th style="text-align:right;width:100px">Concession</th><th style="text-align:right;width:120px">Amount Received</th><th style="text-align:right;width:90px">Balance</th></tr></thead><tbody>'+rowsHtml+totalRow+'</tbody></table>'+
+  (!refund&&stu&&(tEarlier>0||headAdvance(stu)>0)?'<p class="small" style="margin:4px 0 0"><b>Balance</b> = Total Amount − Concession − Amount Received'+(tEarlier>0?' − amounts paid earlier on these heads <b>'+m2(tEarlier)+'</b> ('+esc(earlierParts.join(', '))+')':'')+(headAdvance(stu)>0?' − advance / excess payment adjusted <b>'+m2(headAdvance(stu))+'</b>':'')+'. These adjustments are already reflected in the Balance column.</p>':'')+
+  '<p style="margin:8px 0 0">'+(refund?'Refunded by ':'Received by ')+'<b>'+esc(row.mode==='Online Gateway'?'Online':row.mode)+'</b> Payment</p>'+
+  '<p style="margin:2px 0 0">Bank: '+esc(row.bank||'()')+(row.ifsc?' (IFSC '+esc(row.ifsc)+(row.branch?' • '+esc(row.branch):'')+')':'')+', Ref. Number: '+esc(row.ref||'—')+', Date: '+fmtDate(row.date)+'</p>'+
+  (sig?'<div style="text-align:right">'+sig+'</div>':'')+
+  '<div style="text-align:right;margin-top:12px;font-weight:800">Cashier / Manager</div>'+
+  '<p class="small" style="margin-top:12px"><b>Note:</b> Parents are requested to preserve this receipt for future clarifications in respect of fee paid by you. Fee once paid will not be refunded or transferred. Cheques subject to realization.</p>'+
+  (row.note?'<p class="small muted">Remark: '+esc(row.note)+'</p>':'')+
+  '</div>';
 };
 
 ACT.fcPrint=el=>{
@@ -4770,11 +5149,11 @@ ACT.fcPrintGo=el=>{
   const r=tbl('feeColl').find(x=>x.recNo===el.dataset.rec);if(!r)return toast('Receipt not found','bad');
   const stu=rowById(r.admNo,'students');const nd=stu?studentDue(stu):null;closeModal();
   if(el.dataset.mode==='parent'){
-    const copy=lbl=>'<div style="border:1px dashed #94a3b8;border-radius:10px;padding:10px 14px;margin-bottom:10px"><div style="text-align:center;font-weight:800;letter-spacing:2px;font-size:11px;color:#64748b;margin-bottom:6px">✂ '+lbl+'</div>'+receiptHTML(r,nd)+'</div>';
-    printHTML('Receipt '+r.recNo+' (2 copies)',copy('OFFICE COPY')+'<div style="text-align:center;color:#94a3b8;margin:2px 0">— — — ✂ — — —</div>'+copy("PARENT'S COPY"),
+    const copy=lbl=>'<div style="border:1px dashed #94a3b8;border-radius:10px;padding:10px 14px;margin-bottom:10px">'+receiptHTML(r,nd,lbl)+'</div>';
+    printHTML('Receipt '+r.recNo+' (2 copies)',copy('Office Copy')+'<div style="text-align:center;color:#94a3b8;margin:2px 0">— — — ✂ — — —</div>'+copy("Parent's Copy"),
       {css:'.prt-doc{page-break-inside:avoid}',bare:1});
   }else{
-    printHTML('Receipt '+r.recNo,receiptHTML(r,nd),{css:'.prt-doc{page-break-after:always}',bare:1});
+    printHTML('Receipt '+r.recNo,receiptHTML(r,nd,'Office Copy'),{css:'.prt-doc{page-break-after:always}',bare:1});
   }
 };
 
@@ -5044,8 +5423,8 @@ function scrConc(){
   '<div class="g2"><div class="card"><h3>⚡ Bulk apply</h3><p class="small muted mb">Pick class → pick concession type (head + value auto) → preview → apply. A Discount row joins each student\'s ledger and their Due reduces automatically.</p>'+
   '<div class="frm" style="grid-template-columns:1fr 1fr">'+
   '<div class="f"><label>Class</label><select id="ccCls"><option value="">All classes</option>'+dy().map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></div>'+
-  '<div class="f"><label>Concession type (master se)</label><select id="ccType"><option value="">— choose —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'" data-head="'+esc(c.head||'Tuition Fee')+'">'+esc(c.name)+' — '+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val))+' • '+esc(c.head||'Tuition Fee')+'</option>').join('')+'</select></div>'+
-  '<div class="f"><label>Fee head (type se auto)</label><select id="ccHead">'+heads.map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
+  '<div class="f"><label>Concession type (from the master)</label><select id="ccType"><option value="">— choose —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'" data-head="'+esc(c.head||'Tuition Fee')+'">'+esc(c.name)+' — '+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val))+' • '+esc(c.head||'Tuition Fee')+'</option>').join('')+'</select></div>'+
+  '<div class="f"><label>Fee head (auto — follows the type)</label><select id="ccHead">'+heads.map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
   '<div class="f"><label>Value override (blank = master value)</label><input id="ccVal" type="number" min="0"></div></div>'+
   '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="btn btn-pri" data-act="concPreview">👁️ Preview</button><button class="btn btn-pri" data-act="concApply" id="ccApplyBtn" style="display:none">✅ Apply to <span id="ccN">0</span> students (₹<span id="ccT">0</span>)</button><span class="small muted" id="ccMsg">Preview first — then apply.</span></div>'+
   '<div id="ccList" style="max-height:230px;overflow:auto;margin-top:10px"></div></div>'+
@@ -5089,7 +5468,7 @@ ACT.concApply=()=>{
 ACT.concDel=el=>{
   if(!can('feeDisc','d'))return toast('Permission denied','bad');
   const r=rowById(el.dataset.id,'feeDisc');if(!r)return;
-  if(!confirm('Concession hatayein? '+esc(r.name||r.admNo)+' −'+fmtMoney(r.amount)))return;
+  if(!confirm('Remove this concession? '+esc(r.name||r.admNo)+' −'+fmtMoney(r.amount)))return;
   delRow('feeDisc',r.id);
   undoPush('Concession removed',{type:'del',tab:'feeDisc',row:r});
   audit('DEL','feeDisc',r.admNo,'concession removed −₹'+r.amount+' '+(r.type||''));
@@ -5172,7 +5551,7 @@ defT('postal','Postal Register',[['type','Type','sel',{o:['Received','Dispatched
 C('visitors','Visitor Book','🛎️','Front Office','visitors');
 
 M('gatePass','Gate Passes','🚪','Front Office',()=>scrGatePass());
-// Gate Pass — student/staff list se search-dropdown, visitor manual; issue → return with in-time
+// Gate Pass — student/staff search dropdown from the master lists, visitor typed manually; issue → return with in-time
 function gpNowTime(){const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 // Gate pass print (Round 24) — 2 copies on one page: OFFICE COPY + PARENT'S / PERSON'S COPY (to show at the gate)
 function gatePassHTML(g,lbl){
@@ -6807,7 +7186,7 @@ ACT.prExport=()=>{
 
 function scrPayslips(){
   const months=[...new Set(tbl('payroll').map(r=>r.month))].sort().reverse();
-  $('#main').innerHTML='<div class="page-h"><div><h1>📄 Payslips</h1><div class="sub">Committed payroll se printable payslips</div></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>📄 Payslips</h1><div class="sub">Printable payslips from committed payroll</div></div></div>'+
   (months.length?'<div class="toolbar"><select class="mini" id="psM">'+months.map(m=>'<option>'+esc(m)+'</option>').join('')+'</select><span class="sp"></span><button class="btn btn-pri" data-act="psPrintAll">🖨️ Print all</button></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Staff</th><th class="num">Gross</th><th class="num">Deductions</th><th class="num">Net</th><th style="text-align:right">Payslip</th></tr></thead><tbody id="psBody"></tbody></table></div>':'<div class="empty"><div class="e-ic">💼</div>Commit a month in Payroll Run first.</div>');
   if(months.length){$('#psM').addEventListener('change',renderPS);renderPS();}
 };
@@ -7019,7 +7398,7 @@ ACT.schPass=el=>{
 
 // Round 25 — the school name + logo can ONLY be changed by the Super Admin (both fields stay locked inside the school).
 // A change immediately shows on that school's login screen, header, receipts and report cards.
-let _schLogo=''; // '' = logo unchanged; dataURL = new logo (schIdent modal se bharta hai)
+let _schLogo=''; // '' = logo unchanged; dataURL = new logo (filled by the schIdent modal)
 ACT.schIdent=el=>{
   if(ME.role!=='super')return toast('Super Admin only','bad');
   const key=el.dataset.key,curName=el.dataset.name||'';
@@ -7112,7 +7491,7 @@ function scrRecycle(){
 };
 
 
-// ================= PHOTOS (class-wise) — bada photo grid, click to update (students + staff) =================
+// ================= PHOTOS (class-wise) — large photo grid, click to update (students + staff) =================
 M('photoBooth','Photos (Class-wise)','📸','Student Info',()=>scrPhotoBooth());
 const PB={kind:'students',cls:'',q:''};
 function pbRecs(){
@@ -7267,6 +7646,94 @@ function custom(id,name,icon,grp,fn){return {id,name,icon,grp,scr:fn};};
 M('users','Users & Logins','👥','System & Security',()=>scrUsers());
 
 M('perm','Permission Matrix','🔐','System & Security',()=>scrPerm());
+
+M('desigAccess','Designation Access','🧑‍💼','System & Security',()=>scrDesigAccess());
+
+// ================= R28: DESIGNATION ACCESS (admin) =================
+// Staff get module access per their designation on top of the role matrix. Config lives in
+// DB.meta.desigAccess[name] and is seeded from the Designations master + Staff Master (v13),
+// so the access list always matches the master data.
+function desigList(){
+  const desigs=new Set();
+  tbl('desig').forEach(d=>{if(d&&d.name)desigs.add(String(d.name).trim());});
+  tbl('staff').forEach(s=>{if(s&&s.desig)desigs.add(String(s.desig).trim());});
+  return [...desigs].filter(Boolean).sort();
+}
+function desigProfileBadge(A){
+  const eff=A.profile==='all'?MODS.length:A.profile==='custom'?Object.keys(A.mods||{}).filter(k=>((A.mods[k]||{}).v)).length:0;
+  return A.profile==='all'?'<span class="badge b-ok">Full access</span>'
+    :A.profile==='custom'?'<span class="badge b-info">Custom — '+eff+' modules</span>'
+    :'<span class="badge b-mut">Role matrix only</span>';
+}
+function scrDesigAccess(){
+  if(ME.role!=='admin'){$('#main').innerHTML='<div class="empty"><div class="e-ic">🧑‍💼</div><b>Only the admin can change designation access</b><p class="small">Staff can see their effective access in My Profile.</p></div>';return;}
+  $('#main').innerHTML='<div class="page-h"><div><h1>🧑‍💼 Designation Access</h1><div class="sub">Designation-wise module control for staff — synced live with the Designations master and Staff Master</div></div><div style="display:flex;gap:8px"><button class="btn btn-ghost" data-act="daDefaults">↺ Seed defaults</button></div></div>'+
+  '<div class="card mb"><p class="small muted"><b>How it works:</b> staff sign in with their role (usually Teacher). On top of the role matrix, access is granted per <b>designation</b> — Principal / Headmaster get the full module set, Accountant gets the complete Finance + Accounts + Payroll version, Librarian gets Library, Front desk gets Front Office, and Class Teachers use their role set already scoped to <b>their own classes</b>. Any designation can be switched to a custom module list. Super-Admin screens (Schools) never come from a designation grant, and a per-user override (Users &amp; Logins → 🧩) always wins.</p></div>'+
+  '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Designation</th><th class="num">Staff</th><th>Access</th><th style="text-align:right">Configure</th></tr></thead><tbody>'+
+  desigList().map(d=>{const A=(DB.meta.desigAccess||{})[d]||{profile:'none'};
+    return '<tr><td><b>'+esc(d)+'</b></td><td class="num">'+tbl('staff').filter(s=>String(s.desig||'').trim()===d).length+'</td><td>'+desigProfileBadge(A)+'</td><td style="text-align:right"><button class="btn btn-ghost btn-sm" data-act="daOpen" data-d="'+esc(d)+'">✏️ Configure</button></td></tr>';}).join('')+
+  '</tbody></table></div>';
+}
+ACT.daOpen=el=>{
+  if(ME.role!=='admin')return toast('Only the admin can change designation access','bad');
+  const d=el.dataset.d;
+  const A=clone((DB.meta.desigAccess||{})[d]||{profile:'none',mods:{}});
+  if(!A.mods)A.mods={};
+  const acts=[['v','View'],['a','Add'],['e','Edit'],['d','Del'],['x','Exp']];
+  const groups=GROUP_ORDER.filter(g=>MODS.some(m=>m.grp===g));
+  const body=()=>{
+    const prof=A.profile==='all'
+      ?'<p class="small muted">This designation can open <b>every module</b> (except Super-Admin screens) with all actions enabled.</p>'
+      :A.profile==='none'
+      ?'<p class="small muted">No designation-level grant — staff with this designation see exactly what their <b>role</b> grants in the Permission Matrix. Class Teachers stay scoped to their own classes automatically.</p>'
+      :'<div style="max-height:420px;overflow:auto">'+groups.map(g=>{
+        const ms=MODS.filter(m=>m.grp===g);
+        return '<div class="card-h mt16" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>'+GROUP_ICON[g]+' '+esc(g)+' <span class="muted small">('+ms.length+')</span></b><span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" data-dagrp="'+g+'|e">✏️ All edit</button><button class="btn btn-ghost btn-sm" data-dagrp="'+g+'|v">👁️ All view</button><button class="btn btn-bad btn-sm" data-dagrp="'+g+'|off">🚫 Off</button></span></div>'+
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Module</th>'+acts.map(a=>'<th style="text-align:center">'+a[1]+'</th>').join('')+'</tr></thead><tbody>'+
+        ms.map(m=>'<tr><td>'+m.icon+' '+esc(m.name)+'</td>'+acts.map(a=>{
+          const on=!!((A.mods[m.id]||{}))[a[0]];
+          return '<td style="text-align:center"><button class="perm-cell'+(on?' on':'')+'" data-damod="'+m.id+'|'+a[0]+'">'+(on?'✓':'')+'</button></td>';}).join('')+'</tr>').join('')+
+        '</tbody></table></div>';}).join('')+'</div>';
+    return '<p class="small muted mb8"><b>'+esc(d)+'</b> — '+tbl('staff').filter(s=>String(s.desig||'').trim()===d).length+' staff member(s) use this designation. The profile applies live at every sign-in.</p>'+
+    '<div class="chipbar mb8">'+[['all','🏆 Full access'],['custom','🎛️ Custom — choose modules'],['none','👩‍🏫 Role matrix only']].map(p=>'<div class="chip'+(A.profile===p[0]?' on':'')+'" data-daprof="'+p[0]+'">'+p[1]+'</div>').join('')+'</div>'+prof;
+  };
+  const bind=ov=>{
+    $$('[data-daprof]',ov).forEach(c=>c.addEventListener('click',()=>{A.profile=c.dataset.daprof;paint(ov);}));
+    $$('[data-damod]',ov).forEach(b=>b.addEventListener('click',()=>{
+      const p=b.dataset.damod.split('|');const mid=p[0],act=p[1];
+      if(!A.mods[mid])A.mods[mid]={};
+      A.mods[mid][act]=A.mods[mid][act]?0:1;
+      b.classList.toggle('on',!!A.mods[mid][act]);b.textContent=A.mods[mid][act]?'✓':'';
+    }));
+    $$('[data-dagrp]',ov).forEach(b=>b.addEventListener('click',()=>{
+      const p=b.dataset.dagrp.split('|');const g=p[0],mode=p[1];
+      MODS.filter(m=>m.grp===g).forEach(m=>{
+        if(!A.mods[m.id])A.mods[m.id]={};
+        if(mode==='off'){['v','a','e','d','x'].forEach(a=>A.mods[m.id][a]=0);}
+        else{A.mods[m.id].v=1;A.mods[m.id].a=mode==='e'?1:0;A.mods[m.id].e=mode==='e'?1:0;}
+      });
+      paint(ov);
+    }));
+    $('#daSaveGo',ov).addEventListener('click',()=>{
+      if(A.profile!=='custom')A.mods={};
+      DB.meta.desigAccess[d]=A;
+      save();audit('EDIT','desigAccess',d,'profile '+A.profile);
+      closeModal();rerender();toast('Designation access saved ✓ — applies live to every staff sign-in with this designation','ok');
+    });
+  };
+  const paint=ov=>{$('.modal-b',ov).innerHTML=body();bind(ov);};
+  openModal({title:'🧑‍💼 Designation Access — '+esc(d),wide:true,body:body(),
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" id="daSaveGo">💾 Save</button>',
+    onMount(ov){bind(ov);}});
+};
+ACT.daDefaults=()=>{
+  if(ME.role!=='admin')return toast('Only the admin can change designation access','bad');
+  confirmDo('Seed default profiles for designations that have no setting yet? Existing custom profiles are kept.',()=>{
+    let n=0;
+    desigList().forEach(d=>{if(!DB.meta.desigAccess[d]){DB.meta.desigAccess[d]=desigDefaultFor(d);n++;}});
+    save();rerender();toast(n+' designation profile(s) seeded from defaults ✓','ok');audit('EDIT','desigAccess','','defaults seeded for '+n+' designations');
+  });
+};
 
 M('security','Security & Privacy Center','🛡️','System & Security',()=>renderSecurityCenter(true));
 
@@ -7652,7 +8119,7 @@ ACT.cfDel=el=>{
 // ================= IMPORT HUB =================
 function scrImportHub(){
   const tabs=Object.keys(T);
-  $('#main').innerHTML='<div class="page-h"><div><h1>📥 Import Hub</h1><div class="sub">Excel/CSV se bulk data — template download → fill → import (updates + new rows)</div></div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>📥 Import Hub</h1><div class="sub">Bulk import from Excel/CSV — download the template → fill it → import (updates existing rows + adds new ones)</div></div></div>'+
   '<div class="card" style="max-width:720px"><div class="frm"><div class="f"><label>Target module</label><select id="ihTab">'+tabs.map(t=>'<option value="'+t+'">'+esc(T[t].name)+'</option>').join('')+'</select></div></div>'+
   '<div class="mt16" style="display:flex;gap:8px"><button class="btn btn-ghost" data-act="ihTemplate">📋 Download blank template</button><button class="btn btn-pri" data-act="ihImport">📥 Start import</button></div>'+
   '<p class="small muted mt8">Round-trip guarantee: Export and Template headers are identical — edit in Excel and import back; '+T.students.name+' rows update by the <b>ADMNO</b> key.</p></div>';
@@ -7707,7 +8174,7 @@ function scrSettings(){
   [['name','School Name'],['affNo','Affiliation No.'],['board','Board'],['addr','Address (w2)','txt'],['city','City'],['pin','PIN Code'],['phone','Phone'],['email','Email'],['principal','Principal'],['udise','UDISE Code'],['logo','Logo letter (1 char)']].map(f=>fieldHtml('_set',{k:f[0],l:f[1],t:f[2]||'text'},s[f[0]])).join('')+'</div>'+
   '<div class="hr"></div><div class="card-h"><b>🖼️ School logo (prints on fee receipt & report card)</b></div><div style="display:flex;gap:14px;align-items:center"><div id="logoPrev" style="width:64px;height:64px;border-radius:12px;background:var(--dark);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;overflow:hidden;flex:none">'+(s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="logo" style="width:100%;height:100%;object-fit:contain;background:#fff">':esc(s.logo||'S'))+'</div><div><input type="file" id="setLogo" accept="image/png,image/jpeg,image/svg+xml" class="small"><p class="hint">PNG/JPG/SVG, from 64×64 to 512×512, max 60 KB. The preview appears as soon as a file is chosen; it is stored on Save settings.</p>'+(s.logoImg?'<button class="btn btn-ghost btn-sm mt8" data-act="stLogoClear">Remove image</button>':'')+'</div></div>'+
   '<div class="hr"></div><div class="card-h"><b>🆔 Student & Staff ID pattern (auto-generate)</b></div>'+
-  '<div class="frm"><div class="f"><label>Student ID prefix</label><input name="admPrefix" value="'+esc(DB.meta.admPrefix||'ADM')+'"><p class="hint">Example next ID: <b>'+esc(nextIdSample)+'</b> (sequence khud-ba-khud last number se aage badhega)</p></div>'+
+  '<div class="frm"><div class="f"><label>Student ID prefix</label><input name="admPrefix" value="'+esc(DB.meta.admPrefix||'ADM')+'"><p class="hint">Example next ID: <b>'+esc(nextIdSample)+'</b> — the sequence automatically moves past the last saved number</p></div>'+
   '<div class="f"><label>Include session year in ID?</label><select name="admYear"><option value="Yes"'+(DB.meta.admYear?' selected':'')+'>Yes</option><option value="No"'+(!DB.meta.admYear?' selected':'')+'>No</option></select><p class="hint">If Yes, IDs look like: '+esc(DB.meta.admPrefix||'ADM')+String(SESS()).slice(2,4)+'0101</p></div>'+
   '<div class="f"><label>Staff ID prefix</label><input name="staffPrefix" value="'+esc(DB.meta.staffPrefix||'EMP')+'"></div></div></div>'+
   '<div class="card"><div class="card-h"><b>📅 Academic sessions</b></div><div class="tbl-wrap" style="max-height:200px"><table class="tbl"><tbody>'+DB.meta.sessions.map(x=>'<tr><td><b>'+esc(x)+'</b>'+(x===SESS()?' <span class="badge b-ok">current</span>':'')+'</td><td><div class="rowact"><button class="btn btn-ghost btn-sm" data-act="stSetSess" data-s="'+esc(x)+'">Set current</button>'+(x!==SESS()?'<button class="act-b del" data-act="stDelSess" data-s="'+esc(x)+'">🗑️</button>':'')+'</div></td></tr>').join('')+'</tbody></table></div>'+
@@ -7847,20 +8314,49 @@ function scrProfile(){
 
 
 // ================= HELP =================
+// R28 — the module guide is generated LIVE from the module registry + master data: every module's
+// description comes from core/65_moddesc.js (the single source used by the mega-menu tiles too),
+// the record counts come straight from the tables, and the access badges come from the live
+// permission engine (role matrix + designation grants). Help can never drift from the product.
+let HELP_Q='';
 function renderHelp(){
-  const S=(t,c)=>'<details class="card mb" style="padding:0"><summary style="padding:14px 16px;font-weight:700;cursor:pointer">'+t+'</summary><div style="padding:0 16px 16px" class="small">'+c+'</div></details>';
-  $('#main').innerHTML='<div class="page-h"><div><h1>❓ Help & Docs</h1><div class="sub">Offline test edition — understand the whole system in 2 minutes</div></div></div>'+
-  S('🚀 Quick start — 4 logins','<b>Admin</b> (admin/admin123): full control + the System & Security group.<br><b>Teacher</b> (teacher/teach123): attendance, marks, homework — grant the teacher as many modules as you want (Permission Matrix).<br><b>Student</b> (student/stud123): only their own data — fees, homework, marks, wallet.<br><b>Parent</b> (parent/parent123): Parent Portal — attendance, fees, results and timetable for both children.<br>Choose the role tab on the login screen first. OTP is on for every role: the 6-digit code is shown on the screen (demo platform has no SMS gateway).')+
-  S('🔐 Sign-in security','<b>Lockout:</b> '+esc(String((DB.security[ME.role]||{}).maxAtt||5))+' wrong passwords lock the account for '+esc(String((DB.security[ME.role]||{}).lockMin||15))+' minutes (Master can unlock in Users & Logins).<br><b>OTP:</b> 2-minute validity, single use, 3 wrong tries → new code.<br><b>Screen lock:</b> after '+esc(String((DB.security[ME.role]||{}).idleLock||15))+' idle minutes the screen locks; URL changes and the back button open nothing. The lock survives a reload.')+
-  S('🗄️ Central data — one source of truth','Student data is edited only in <b>Students Master</b>; teacher data only in <b>Staff Master</b>. Fees, attendance, marks, library, transport, health, wallet — every module uses that same record live (linked by Adm No/Emp ID).<br>Open 👁️ (360° view) from any row in any module — you get the full merged history and an "Edit in Master" button.')+
-  S('📥 Excel import / export — on every screen','On every list screen: <b>Export Excel</b> (current filtered data), <b>Blank Template</b> (same headers), <b>Import Excel/CSV</b>.<br>Import updates existing rows by key and adds new ones; the whole sheet is validated first — an invalid row blocks the import instead of half-applying. Made a mistake? System → <b>Undo Center</b>.')+
-  S('🔐 Roles & Permissions','<b>Visibility = Access</b>: if a module has no <b>View ✓</b> in the Permission Matrix, teachers/students will not see it in the sidebar at all. <b>Add/Edit/Delete</b> buttons appear only when that action is granted.<br>Defaults: Teacher gets edit on academics + attendance + library + infirmary, not Finance/HR/System. Students see only their own data. Parents see the Parent Portal only. Admin sees everything.<br>To hide more for one user: Users & Logins → 🧩 per-user override.')+
-  S('🗓️ Timetable','Timetable has <b>⚙️ Setup & Auto-Generate</b>: add classes/sections, set periods/recess/working days, then press <b>Generate</b> — a teacher is never double-booked in one slot. Manual editing too: click any cell — a clash is re-checked before saving.')+
-  S('🛡️ Security & Privacy (4 panels)','Admin → Security & Privacy Center covers all roles: password policy, max attempts, lockout, auto screen-lock, OTP, export permission.<br>Privacy has <b>field-level</b> rules: <i>mask</i> or <i>hide</i> phone/aadhaar/bank/salary per role.')+
-  S('💰 Fees logic','Due = Tuition × months elapsed + Annual + Exam + Activity (+Transport by route) − paid − discount + late fine. Sibling concession '+esc(String((DB.meta.feeRules||{}).siblingPct||0))+'% on tuition for the younger child. Late fine ₹'+esc(String((DB.meta.feeRules||{}).finePerDay||0))+'/day after due day '+esc(String((DB.meta.feeRules||{}).dueDay||10))+' (Master Control → Fee billing rules).<br>Print receipts from the Collect Fees screen; Daily Collection Report and Defaulter List are in the Fees group.')+
-  S('💼 Payroll rules','Payroll calculation rules (PF %, ESI, PT, advance recovery, salary divisor) are set once in Master Control → <b>Payroll calculation rules</b> and must be marked reviewed before a month can be committed.')+
-  S('💾 Backup & restore','System → <b>Backup & Restore</b>: one-click JSON download; restore validates the file and keeps a pre-restore copy (Undo last restore). Passwords never appear in a backup.')+
-  S('🧩 Editing this ERP safely','Source kit (School-ERP-Source-Kit.zip): <code>core/</code> = engine, <code>modules/</code> = one file per sidebar group, <code>platform/</code> = storage. A module only writes its own tables (checked by <code>python3 build.py</code>); every button action declares its permission in <code>core/70_actions.js</code>. Edit one module file → rebuild → single HTML is ready.');
+  const acc=(t,c)=>'<details class="card mb" style="padding:0"><summary style="padding:14px 16px;font-weight:700;cursor:pointer">'+t+'</summary><div style="padding:0 16px 16px" class="small">'+c+'</div></details>';
+  const essentials=
+  acc('🚀 Quick start — the four logins','<b>Admin</b> (admin/admin123): full control + the System &amp; Security group.<br><b>Teacher</b> (teacher/teach123): attendance, marks, homework — grant the teacher as many modules as you want (Permission Matrix + Designation Access).<br><b>Student</b> (student/stud123): only their own data — fees, homework, marks, wallet.<br><b>Parent</b> (parent/parent123): Parent Portal — attendance, fees, results and timetable for their children.<br>Choose the role tab on the login screen first. OTP is on for every role: the 6-digit code is shown on the screen (the demo platform has no SMS gateway).')+
+  acc('🧑‍💼 Roles & designation access','<b>Visibility = access</b>: a module without <b>View</b> in the Permission Matrix is hidden from that role completely. On top of the role matrix, staff get access per <b>designation</b> (System → Designation Access):<br>• <b>Principal / Headmaster</b> — full module set (except Super-Admin screens).<br>• <b>Accountant</b> — the complete Finance &amp; Fees + Accounts + Payroll version.<br>• <b>Librarian</b> — the Library group; <b>Front desk / Reception</b> — the Front Office group.<br>• <b>Class Teacher</b> — the teacher set, automatically scoped to <b>their own classes</b> only.<br>• Everyone else — exactly what the admin grants. A per-user override (Users &amp; Logins → 🧩) always wins over both role and designation.')+
+  acc('🔐 Sign-in security','<b>Lockout:</b> '+esc(String((DB.security[ME.role]||{}).maxAtt||5))+' wrong passwords lock the account for '+esc(String((DB.security[ME.role]||{}).lockMin||15))+' minutes (Master can unlock in Users &amp; Logins).<br><b>OTP:</b> 2-minute validity, single use, 3 wrong tries → new code.<br><b>Screen lock:</b> after '+esc(String((DB.security[ME.role]||{}).idleLock||15))+' idle minutes the screen locks; URL changes and the back button open nothing. The lock survives a reload.')+
+  acc('🗄️ Central data — one source of truth','Student data is edited only in <b>Students Master</b>; teacher data only in <b>Staff Master</b>. Fees, attendance, marks, library, transport, health, wallet — every module uses that same record live (linked by Adm No / Emp ID).<br>Open 👁️ (360° view) from any row in any module — you get the full merged history and an "Edit in Master" button. Renaming a master entry (class, route, designation…) updates every dependent record automatically.')+
+  acc('🖨️ Printing — professional everywhere','Every print (reports, receipts, report cards, admit cards, payslips, ID cards, timetables, gate passes) uses one professional A4 engine: fixed margins, a letterhead with your school logo + name + address, a title band with session and printed-by, clean bordered tables whose <b>header row repeats on every page</b>, and a footer strip. Page numbers come from your browser\u2019s print dialog (keep "Headers and footers" on). Receipts and gate passes print in 2 labelled copies; the signature lines print exactly as mapped in System → Signatures.')+
+  acc('📥 Excel import / export — on every screen','On every list screen: <b>Export Excel</b> (current filtered data), <b>Blank Template</b> (same headers), <b>Import Excel/CSV</b>.<br>Import updates existing rows by key and adds new ones; the whole sheet is validated first — an invalid row blocks the import instead of half-applying. Made a mistake? System → <b>Undo Center</b>.')+
+  acc('💰 Fees logic','Due = Tuition × months elapsed + Annual + Exam + Activity (+ Transport by route) − paid − discount + late fine. Sibling concession '+esc(String((DB.meta.feeRules||{}).siblingPct||0))+'% on tuition for the younger child. Late fine ₹'+esc(String((DB.meta.feeRules||{}).finePerDay||0))+'/day after due day '+esc(String((DB.meta.feeRules||{}).dueDay||10))+' (Master Control → Fee billing rules).<br>Print receipts from Collect Fees; Daily Collection Report and Defaulter List are in the Fees group.')+
+  acc('💼 Payroll rules','Payroll calculation rules (PF %, ESI, PT, advance recovery, salary divisor) are set once in Master Control → <b>Payroll calculation rules</b> and must be marked reviewed before a month can be committed.')+
+  acc('💾 Backup & restore','System → <b>Backup &amp; Restore</b>: one-click JSON download; restore validates the file and keeps a pre-restore copy (Undo last restore). Passwords never appear in a backup.')+
+  acc('🧩 Editing this ERP safely','Source kit (School-ERP-Source-Kit.zip): <code>core/</code> = engine, <code>modules/</code> = one file per sidebar group, <code>platform/</code> = storage. A module only writes its own tables (checked by <code>python3 build.py</code>); every button action declares its permission in <code>core/70_actions.js</code>. The build fails on any Hindi/Hinglish text, so the UI stays 100% English.');
+  $('#main').innerHTML='<div class="page-h"><div><h1>❓ Help Center</h1><div class="sub">Essentials + every module explained — generated live from the module registry and your own data, so it is always in sync</div></div></div>'+
+  '<div class="card mb"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><input id="helpQ" placeholder="Search the module guide — e.g. fees, library, timetable, designation…" style="flex:1;min-width:220px" value="'+esc(HELP_Q)+'"><span class="muted small" id="helpCount"></span></div></div>'+
+  '<div id="helpCat"></div>'+
+  '<div class="mt16">'+essentials+'</div>';
+  const paint=()=>{
+    const q=HELP_Q.toLowerCase();
+    const match=m=>!q||(m.name+' '+modDesc(m)+' '+m.grp).toLowerCase().includes(q);
+    let shown=0;
+    const groups=GROUP_ORDER.map(g=>{
+      const ms=MODS.filter(m=>m.grp===g&&match(m));
+      shown+=ms.length;
+      if(!ms.length)return '';
+      return '<details class="card mb" style="padding:0"'+(q?' open':'')+'><summary style="padding:14px 16px;font-weight:700;cursor:pointer">'+GROUP_ICON[g]+' '+esc(g)+' <span class="muted small">('+ms.length+')</span></summary><div style="padding:0 16px 16px" class="small">'+
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Module</th><th>What it does</th><th class="num">Records</th><th>Your access</th></tr></thead><tbody>'+
+      ms.map(m=>{
+        const n=m.table&&T[m.table]?fmtNum(tbl(m.table).length):'—';
+        const ok=can(m.id,'v');
+        return '<tr><td style="white-space:nowrap">'+m.icon+' <b>'+esc(m.name)+'</b></td><td>'+esc(modDesc(m))+'</td><td class="num">'+n+'</td><td style="white-space:nowrap">'+(ok?'<span class="badge b-ok">You can open</span>':'<span class="badge b-mut">Not in your access</span>')+'</td></tr>';
+      }).join('')+'</tbody></table></div></div></details>';
+    }).join('');
+    $('#helpCat').innerHTML=groups||'<div class="card"><div class="card-bd"><p class="small muted">No module matches your search.</p></div></div>';
+    $('#helpCount').textContent=shown+' of '+MODS.length+' modules';
+  };
+  paint();
+  $('#helpQ').addEventListener('input',e=>{HELP_Q=e.target.value;paint();});
 }
 
 defT('gwSet','Payment Gateway',[['gateway','Gateway','text',{req:1}],['mode','Mode','sel',{o:['Test','Live']}],['keyRef','Key Reference','text'],['status','Status','sel',{o:['Active','Inactive']}]]);
