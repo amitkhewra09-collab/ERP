@@ -2170,6 +2170,7 @@ cfDel:['profile'],
 chatSend:['help'],
 concApply:['conc'],
 concDel:['conc'],
+concOne:['conc'],
 concExport:['conc'],
 concPreview:['conc'],
 cpSave:['profile'],
@@ -4736,6 +4737,34 @@ function lastMonthsLabel(n){ // "Nov 2026" (n=1) / "Sep 2026 – Nov 2026" (n=3)
   return n<=1||start===end?monthLabelFromStart(end):monthLabelFromStart(start)+' \u2013 '+monthLabelFromStart(end);
 }
 function periodInfo(mode,qplan){const n=(qplan&&mode==='Monthly')?3:periodMonths(mode);return {months:n,label:mode==='session'?sessPeriodLabel():lastMonthsLabel(n)};}
+// R33 — the session is divided into 12 months (Apr → Mar) and 4 quarters; a monthly-scaling head
+// (Tuition / Transport) tracks how much of it is already settled (paid + concession) counted in
+// months from April, so an already-collected month or quarter can never be collected again.
+// Money-based coverage works for legacy rows too — no separate month ledger is needed.
+function headMonthRate(s,h){
+  const p=planOf(s);if(!p)return 0;
+  if(h==='Tuition Fee')return Math.round(Number(p.tuition||0));
+  if(h==='Transport Fee')return s.route?Math.round(routeFee(s)):0;
+  return 0;
+}
+function headCovMonths(s,h){ // fractional session-months of this head already settled (from Apr)
+  const rate=headMonthRate(s,h);if(rate<=0)return 12;
+  const HB=headBilled(s),HC=headConc(s),HR=headRemain(s);
+  const paid=Math.max(0,Math.round((HB[h]||0)-(HR[h]||0)-(HC[h]||0)));
+  return Math.max(0,(paid+Math.round(HC[h]||0))/rate);
+}
+function qMonths(q){return [q*3-2,q*3-1,q*3];} // quarter 1..4 → month indexes from Apr (1..12)
+function monthPeriodState(s,h,ks,hor){ // gross billed + exact remaining for a set of month indexes
+  const rate=headMonthRate(s,h),cov=headCovMonths(s,h);
+  if(rate<=0)return {gross:0,rem:0};
+  let gross=0,rem=0;
+  ks.forEach(k=>{
+    if(k>hor)return; // month not billed yet
+    if(cov<k-1e-9)gross+=rate; // not fully settled → still shown at the monthly rate
+    rem+=Math.max(0,Math.round((k-Math.min(cov,k))*rate));
+  });
+  return {gross:Math.round(gross),rem:Math.round(rem)};
+}
 function headBilledPeriod(s,mode){
   if(mode==='session'||!monthsElapsed())return headBilled(s);
   const p=planOf(s);if(!p)return {};
@@ -4816,53 +4845,61 @@ ACT.fcOpen=el=>{
   // has ALREADY received (posted concessions + sibling); type an extra amount to grant more.
   // Prefill uses headDue — any advance/excess payment is offset first, so the prefill sums to the due.
   const modes=['Cash','Cheque','UPI','Card','Bank Transfer','Online Gateway'];
-  const concs=tbl('concTypes').filter(c=>c.status!=='off');
   const dftMode=(p&&String(p.frequency||'Monthly')==='Quarterly')?'Quarterly':'Monthly';
-  // R30 — rows are rebuilt per collection period: Monthly (latest month) / Quarterly (latest 3
-  // months) / Full session. Tuition & Transport scale with the period ("fee kam-zyada"); one-time
-  // and term heads always show their full remaining so nothing becomes uncollectable.
-  const buildRows=(mode)=>{
+  // R30/R33 — rows are rebuilt per collection period: Monthly (a picked month) / Quarterly (a picked
+  // quarter) / Full session. Tuition & Transport bill by the picked months ONLY for what is not
+  // settled yet — an already-collected month shows "✓ paid" with ₹0 and cannot be collected again.
+  // One-time and term heads always show their full remaining so nothing becomes uncollectable.
+  const buildRows=(mode,sub)=>{
     const qplan=p&&String(p.frequency||'Monthly')==='Quarterly';
-    const PB=headBilledPeriod(s,mode),per=periodInfo(mode,qplan),rows=[];
+    const PB=headBilledPeriod(s,mode),hor=Math.max(1,monthsElapsed()),rows=[];
+    let ks=null,perLbl='';
+    if(mode==='session')perLbl=sessPeriodLabel();
+    else if(mode==='Monthly'&&!qplan){const k=Math.max(1,Math.min(12,Number(sub)||1));ks=[k];perLbl=monthLabelFromStart(k);}
+    else{const q=Math.max(1,Math.min(4,Number(sub)||1));ks=qMonths(q);perLbl=monthLabelFromStart(ks[0])+' \u2013 '+monthLabelFromStart(ks[2]);}
     ['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee'].forEach(h=>{
-      let billed=Math.round(PB[h]||0);
       const hr=Math.round(HD[h]||0);
-      if(!billed&&h!=='Tuition Fee'&&h!=='Transport Fee'&&hr>0)billed=hr;
+      const isScaling=(h==='Tuition Fee'||h==='Transport Fee')&&headMonthRate(s,h)>0;
+      let billed=Math.round(PB[h]||0),remP=0,paidPer=false;
+      if(isScaling&&ks){const st=monthPeriodState(s,h,ks,hor);billed=st.gross;remP=st.rem;paidPer=remP<=0&&billed<=0&&hr>0;}
+      if(!billed&&!isScaling&&hr>0)billed=hr;
       const paidAll=Math.max(0,Math.round((HB[h]||0)-hr-(HC[h]||0)));
-      if(mode==='session'?(billed>0||paidAll>0):(billed>0||hr>0))rows.push({h:h,billed:billed,conc:Math.round(HC[h]||0),hr:hr,recv:Math.min(billed,hr),ck:hr>0,manual:0});
+      const recv=Math.min(isScaling&&ks?remP:billed,hr);
+      if(mode==='session'?(billed>0||paidAll>0):(billed>0||hr>0))rows.push({h:h,billed:billed,conc:Math.round(HC[h]||0),hr:hr,recv:recv,ck:hr>0,manual:0,paidPer:paidPer,scaling:isScaling});
     });
     if(d.late>0)rows.push({h:'Late Fine',billed:d.late,conc:0,hr:d.late,recv:d.late,ck:true,manual:0});
     rows.push({h:'Other',billed:0,conc:0,hr:0,recv:0,ck:false,manual:1});
-    return {rows:rows,per:per};
+    return {rows:rows,per:{months:ks?ks.length:periodMonths(mode),label:perLbl}};
   };
   const rowHtml=(r,i,perLbl)=>{
-    const label='<label style="display:flex;gap:8px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="fcHCk" id="fcCk_'+i+'" data-i="'+i+'" data-h="'+esc(r.h)+'"'+(r.ck?' checked':'')+' style="width:15px;height:15px;margin:0;cursor:pointer;flex:none"><span style="font-weight:600;white-space:nowrap">'+esc(r.h)+'</span>'+(r.manual?'<span class="badge b-mut">manual</span>':r.h==='Late Fine'?'<span class="badge b-warn">auto</span>':'<span class="muted small" style="white-space:nowrap">('+esc(perLbl)+')</span>')+(r.hr<=0&&!r.manual&&r.h!=='Late Fine'?' <span class="badge b-ok">✓ cleared</span>':'')+'</label>';
+    // R34 — the period label shows only on monthly-scaling heads (Tuition / Transport): Annual and
+    // other one-time charges are not tied to months. The span id lets recalc() swap in the exact
+    // months this payment covers as the Amount Received is typed.
+    const label='<label style="display:flex;gap:8px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="fcHCk" id="fcCk_'+i+'" data-i="'+i+'" data-h="'+esc(r.h)+'"'+(r.ck?' checked':'')+' style="width:15px;height:15px;margin:0;cursor:pointer;flex:none"><span style="font-weight:600;white-space:nowrap">'+esc(r.h)+'</span>'+(r.manual?'<span class="badge b-mut">manual</span>':r.h==='Late Fine'?'<span class="badge b-warn">auto</span>':r.scaling?'<span class="muted small" id="fcPer_'+i+'" style="white-space:nowrap">('+esc(perLbl)+')</span>':'')+(r.paidPer?' <span class="badge b-ok">✓ paid for this period</span>':r.hr<=0&&!r.manual&&r.h!=='Late Fine'?' <span class="badge b-ok">✓ cleared</span>':'')+'</label>';
     return '<tr><td class="c">'+(i+1)+'</td><td>'+label+'</td>'+
     '<td class="num">'+fmtMoney(r.billed)+'</td>'+
-    '<td style="text-align:right;padding:4px"><input type="number" class="fcHCnc" id="fcHC_'+i+'" data-i="'+i+'" value="0" min="0" placeholder="'+(r.conc>0?'given '+fmtMoney(r.conc):'0')+'" style="width:100%;min-width:96px;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"></td>'+
     '<td style="text-align:right;padding:4px"><input type="number" class="fcHAmt" id="fcHA_'+i+'" data-i="'+i+'" value="'+r.recv+'" min="0"'+(r.ck?'':' disabled')+' style="width:100%;min-width:96px;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"></td>'+
     '<td class="num"><b id="fcBal_'+i+'">—</b></td></tr>';
   };
-  const totalsHtml=()=>'<tr style="background:#eef2f7"><td colspan="2" style="text-align:right;font-weight:800">Total Amount</td><td class="num" id="fcTotB" style="font-weight:800">0</td><td class="num" id="fcTotC" style="font-weight:800;color:#047857">0</td><td class="num" id="fcTotR" style="font-weight:800">0</td><td class="num" id="fcTotBal" style="font-weight:800">0</td></tr>';
+  const totalsHtml=()=>'<tr style="background:#eef2f7"><td colspan="2" style="text-align:right;font-weight:800">Total Amount</td><td class="num" id="fcTotB" style="font-weight:800">0</td><td class="num" id="fcTotR" style="font-weight:800">0</td><td class="num" id="fcTotBal" style="font-weight:800">0</td></tr>';
   let rows=[];
   openModal({title:'💳 Collect Fee — '+esc(s.name)+' ('+esc(s.class)+')',wide:true,
     body:'<div class="kv" style="grid-template-columns:repeat(5,1fr);margin-bottom:12px"><div><span>Due</span><b style="color:'+(d.due>0?'var(--bad)':'var(--ok)')+'">'+fmtMoney(d.due)+'</b></div><div><span>Billed</span><b>'+fmtMoney(d.total)+'</b></div><div><span>Paid</span><b>'+fmtMoney(d.paid)+'</b></div><div><span>Concession</span><b style="color:#047857">'+fmtMoney(d.disc+d.sib)+'</b></div><div><span>Late fine</span><b>'+fmtMoney(d.fine+d.late)+'</b></div></div>'+
     (sch.length?'<details class="small muted mb" style="margin-bottom:10px"><summary style="cursor:pointer">Instalments so far ('+sch.length+')</summary>'+sch.map(x=>'<div>'+esc(x.dueDate)+' — '+esc(x.label)+' — '+fmtMoney(x.amount)+'</div>').join('')+'</details>':'')+
-    '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label style="font-weight:800;font-size:13px">Collection period</label><select id="fcPeriod" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);font-weight:600;background:#fff"><option value="Monthly"'+(dftMode==='Monthly'?' selected':'')+'>Monthly — 1 month</option><option value="Quarterly"'+(dftMode==='Quarterly'?' selected':'')+'>Quarterly — 3 months</option><option value="session"'+(dftMode==='session'?' selected':'')+'>Full session (Apr – Mar)</option></select><span class="small muted" id="fcPerLbl"></span></div>'+
-    '<div class="tbl-wrap" style="border:1px solid var(--line);border-radius:10px;margin-bottom:12px"><table class="tbl" style="margin:0"><thead><tr><th style="width:34px">SR.No</th><th>Particulars</th><th class="num" style="width:110px">Total Amount</th><th style="text-align:center;width:118px">Concession</th><th style="text-align:center;width:118px">Amount Received</th><th class="num" style="width:100px">Balance</th></tr></thead><tbody id="fcPBody"></tbody></table></div>'+
-    '<p class="small muted" style="margin:-6px 0 12px">ℹ️ <b>Concession column:</b> the placeholder shows what this student has already received (approved concessions + sibling). Type an amount to grant more right here — it is posted to the Concessions register and prints on the receipt. A concession without any payment is fine: untick the head, enter only the concession. The <b>Collection period</b> switch (Monthly / Quarterly / Full session) scales Tuition &amp; Transport with the months selected — pick it and the amounts adjust instantly; the Balance column is the overall remaining for that head. Picking a <b>Concession type</b> fills its amount automatically for the current period.'+(adv>0?' <b>Advance / excess already paid: −'+fmtMoney(adv)+'</b> (offset above, so the prefill equals the due).':'')+'</p>'+
+    '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label style="font-weight:800;font-size:13px">Collection period</label><select id="fcPeriod" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);font-weight:600;background:#fff"><option value="Monthly"'+(dftMode==='Monthly'?' selected':'')+'>Monthly — 1 month</option><option value="Quarterly"'+(dftMode==='Quarterly'?' selected':'')+'>Quarterly — 3 months</option><option value="session"'+(dftMode==='session'?' selected':'')+'>Full session (Apr – Mar)</option></select><select id="fcSub" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);font-weight:600;background:#fff;max-width:280px"></select><span class="small muted" id="fcPerLbl"></span></div>'+
+    '<div class="tbl-wrap" style="border:1px solid var(--line);border-radius:10px;margin-bottom:12px"><table class="tbl" style="margin:0"><thead><tr><th style="width:34px">SR.No</th><th>Particulars</th><th class="num" style="width:110px">Total Amount</th><th style="text-align:center;width:118px">Amount Received</th><th class="num" style="width:100px">Balance</th></tr></thead><tbody id="fcPBody"></tbody></table></div>'+
+    '<p class="small muted" style="margin:-6px 0 12px">ℹ️ <b>Amount Received</b> is what you take now per head; the <b>Balance</b> column is the overall remaining for that head. The <b>Collection period</b> switch (Monthly / Quarterly / Full session) divides the session into months (Apr → Mar) and quarters — the row label shows exactly <b>which months</b> this payment covers (a skipped month is settled first). Concessions are applied from <b>Finance → Concessions</b> (bulk apply, single student, and ↩ Undo in the ledger) — they reduce the Due everywhere and print on the receipt.'+(adv>0?' <b>Advance / excess already paid: −'+fmtMoney(adv)+'</b> (offset above, so the prefill equals the due).':'')+'</p>'+
     '<div class="frm" style="grid-template-columns:1fr 1fr;gap:16px">'+
     '<div>'+
     '<div class="f"><label>Type</label><select id="fcType"><option>Payment</option><option>Refund</option></select></div>'+
-    '<div class="f fc-pay"><label>Concession type (auto-fills the Concession column — still editable)</label><select id="fcConc" style="width:100%;padding:7px 8px;border-radius:8px"><option value="">— None (manual amounts above) —</option>'+concs.map(c=>'<option value="'+esc(c.name)+'" data-ctype="'+esc(c.ctype||'Percent')+'" data-val="'+Number(c.val||0)+'" data-head="'+esc(c.head||'Tuition Fee')+'">'+esc(c.name)+' ('+(String(c.ctype||'Percent')==='Percent'?Number(c.val||0)+'%':fmtMoney(c.val)+' fixed')+' • '+esc(c.head||'Tuition Fee')+')</option>').join('')+'</select><p class="hint">Percent types fill the % of the head billed so far (minus what is already given); fixed types fill the flat value. New types: Master Control → Concession Types.</p></div>'+
-    '<div class="fc-pay" style="background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between"><span class="small muted">Amount received now (ticked heads)</span><b id="fcGross">₹0</b></div><div style="display:flex;justify-content:space-between"><span class="small muted">Concession granted now</span><b id="fcConcV" style="color:#047857">−₹0</b></div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:5px;padding-top:6px"><span><b>NET RECEIVED</b></span><b id="fcNet" style="color:var(--pri);font-size:16px">₹0</b></div></div>'+
+    '<div class="fc-pay" style="background:#f8f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 12px"><div style="display:flex;justify-content:space-between"><span class="small muted">Amount received now (ticked heads)</span><b id="fcGross">₹0</b></div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:5px;padding-top:6px"><span><b>NET RECEIVED</b></span><b id="fcNet" style="color:var(--pri);font-size:16px">₹0</b></div></div>'+
     '<div class="f fc-refund hidden"><label>Fee Head</label><select id="fcRHead">'+['Tuition Fee','Annual Charges','Admission Fee','Exam Fee','Activity Fee','Transport Fee','Late Fine','Other'].map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
     '<div class="f fc-refund hidden"><label>Refund Amount</label><input id="fcRAmt" type="number" min="0"><p class="hint">Refund cannot exceed the amount paid.</p></div>'+
     '</div>'+
     '<div>'+
     '<div class="f"><label>Date</label><input id="fcDate" type="date" value="'+today()+'" max="'+today()+'"></div>'+
     '<div class="f"><label>Payment Mode</label><select id="fcMode">'+modes.map(m=>'<option>'+m+'</option>').join('')+'</select></div>'+
-    '<div class="f"><label id="fcRefL">Reference / Cheque no / TXN</label><input id="fcRef"></div>'+
+    '<div class="f" id="fcRefWrap"><label id="fcRefL">Reference / Cheque no / TXN</label><input id="fcRef"></div>'+
     '<div class="f fc-cheq hidden"><label>IFSC Code</label><input id="fcIfsc" maxlength="11" placeholder="e.g. HDFC0000123" style="text-transform:uppercase"><p class="hint" id="fcIfscH">Enter an 11-digit IFSC — the bank + branch auto-fill instantly (all-India IFSC lookup).</p></div>'+
     '<div class="f fc-cheq hidden"><label>Bank Name</label><input id="fcBank"></div>'+
     '<div class="f fc-cheq hidden"><label>Branch</label><input id="fcBranch"></div>'+
@@ -4871,94 +4908,98 @@ ACT.fcOpen=el=>{
     '</div></div>',
     footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="fcSave" data-id="'+esc(s.id)+'">✔ Save & Receipt</button>',
     onMount(ov){
+      let curPerLbl='';
       const recalc=()=>{
-        let tB=0,tC=0,tR=0,tBal=0,recvNow=0,concNow=0;
+        let tB=0,tR=0,tBal=0,recvNow=0;
         rows.forEach((r,i)=>{
           const ck=$('#fcCk_'+i,ov).checked;
           $('#fcHA_'+i,ov).disabled=!ck;
           const recv=ck?(Math.round(Number($('#fcHA_'+i,ov).value)||0)):0;
-          const cnc=Math.max(0,Math.round(Number($('#fcHC_'+i,ov).value)||0));
-          const bal=r.manual?NaN:Math.round(r.hr-cnc-recv);
+          const bal=r.manual?NaN:Math.round(r.hr-recv);
           const balEl=$('#fcBal_'+i,ov);
           balEl.textContent=r.manual?'—':(bal<0?'−'+fmtMoney(-bal):fmtMoney(bal));
           balEl.style.color=bal<0?'var(--bad)':(bal===0?'var(--ok)':'inherit');
-          tB+=r.billed;tC+=r.conc+cnc;tR+=recv;if(!r.manual)tBal+=bal;
-          recvNow+=recv;concNow+=cnc;
+          tB+=r.billed;tR+=recv;if(!r.manual)tBal+=bal;
+          recvNow+=recv;
+          // R34 — the row label shows exactly WHICH session-months this payment covers: the money
+          // settles the earliest unsettled months first, so a skipped month is labelled correctly.
+          const perEl=$('#fcPer_'+i,ov);
+          if(perEl&&r.scaling){
+            const rate=headMonthRate(s,r.h),hor=Math.max(1,monthsElapsed());
+            let lbl='';
+            if(rate>0&&recv>0){
+              const covB=headCovMonths(s,r.h),after=covB+recv/rate;
+              const kFrom=Math.min(hor,Math.floor(covB)+1),kTo=Math.min(hor,Math.ceil(after));
+              if(kTo>=kFrom)lbl=kFrom===kTo?monthLabelFromStart(kFrom):monthLabelFromStart(kFrom)+' \u2013 '+monthLabelFromStart(kTo);
+            }
+            perEl.textContent='('+(lbl||curPerLbl)+')';
+          }
         });
-        $('#fcTotB',ov).textContent=fmtMoney(tB);$('#fcTotC',ov).textContent=fmtMoney(tC);$('#fcTotR',ov).textContent=fmtMoney(tR);$('#fcTotBal',ov).textContent=fmtMoney(tBal);
-        $('#fcGross',ov).textContent=fmtMoney(recvNow);$('#fcConcV',ov).textContent='−'+fmtMoney(concNow);$('#fcNet',ov).textContent=fmtMoney(recvNow);
+        $('#fcTotB',ov).textContent=fmtMoney(tB);$('#fcTotR',ov).textContent=fmtMoney(tR);$('#fcTotBal',ov).textContent=fmtMoney(tBal);
+        $('#fcGross',ov).textContent=fmtMoney(recvNow);$('#fcNet',ov).textContent=fmtMoney(recvNow);
       };
-      const concMath=(r,opt)=>{
-        const val=Number(opt.dataset.val||0);
-        const amt=String(opt.dataset.ctype)==='Fixed'?Math.min(val,r.hr):Math.max(0,Math.round(r.billed*val/100)-r.conc);
-        return Math.min(amt,r.hr);
-      };
-      // R31 — concession and Amount Received must never fight: whenever the concession of a head
-      // changes, its Amount Received is pulled down to (remaining − concession) so the pair can
-      // never exceed the remaining due — no negative balances, no over-collection.
-      const clampRecv=(i)=>{
-        const r=rows[i];if(!r||r.manual)return;
-        const ckEl=$('#fcCk_'+i,ov);if(!ckEl||!ckEl.checked)return;
-        const ha=$('#fcHA_'+i,ov);
-        const cnc=Math.max(0,Math.round(Number($('#fcHC_'+i,ov).value)||0));
-        const cap=Math.max(0,Math.round(r.hr-cnc));
-        if((Math.round(Number(ha.value)||0))>cap)ha.value=cap;
-      };
-      const restoreRecv=(i)=>{
-        const r=rows[i];if(!r||r.manual)return;
-        const ckEl=$('#fcCk_'+i,ov);if(!ckEl||!ckEl.checked)return;
-        $('#fcHA_'+i,ov).value=Math.min(r.recv,r.hr);
-      };
-      // R30/R31 — concession auto: picking a type fills the amount on the CURRENT period base and
-      // re-adjusts Amount Received automatically; switching types resets only its own head (manual
-      // entries on other heads survive); clearing the type restores the prefill; switching the
-      // period re-applies the type.
-      let lastAutoHead=null;
-      const autoConcAll=()=>{
-        const co=$('#fcConc',ov),opt=co.value?co.selectedOptions[0]:null;
-        if(!opt||!opt.value){
-          if(lastAutoHead!==null){const pi=rows.findIndex(x=>x.h===lastAutoHead&&!x.manual);
-            if(pi>=0){$('#fcHC_'+pi,ov).value=0;restoreRecv(pi);}}
-          lastAutoHead=null;recalc();return;
+      // R33 — the sub-select divides the session into the 12 months (Apr → Mar) or the 4 quarters
+      // and marks each: "✓ paid" months are disabled (cannot be collected again), months beyond the
+      // billing horizon are "not due yet", the default is the first not-fully-settled due month.
+      const fillSub=(mode)=>{
+        const sel=$('#fcSub',ov);
+        const hor=Math.max(1,monthsElapsed());
+        const mainH=headMonthRate(s,'Tuition Fee')>0?'Tuition Fee':(headMonthRate(s,'Transport Fee')>0?'Transport Fee':null);
+        const cov=h=>mainH?headCovMonths(s,mainH):0;
+        const perPaid=ks=>!mainH?false:ks.every(k=>k>hor||cov()>=k-1e-9);
+        const partMonth=k=>{const c=cov();return k<=hor&&c>=k-1-1e-9&&c<k-1e-9;};
+        if(mode==='session'){sel.classList.add('hidden');sel.innerHTML='';return;}
+        sel.classList.remove('hidden');
+        const qplan=p&&String(p.frequency||'Monthly')==='Quarterly';
+        let html='',first=null;
+        if(mode==='Monthly'&&!qplan){
+          for(let k=1;k<=12;k++){
+            const due=k<=hor,paid=mainH&&due&&cov()>=k-1e-9,dis=!due||paid;
+            html+='<option value="'+k+'"'+(dis?' disabled':'')+'>'+esc(monthLabelFromStart(k)+(!due?' (not due yet)':paid?' (✓ paid)':''))+'</option>';
+            if(!dis&&first===null)first=String(k);
+          }
+        }else{
+          for(let q=1;q<=4;q++){
+            const ks=qMonths(q),due=ks.some(k=>k<=hor),paid=perPaid(ks),dis=!due||paid;
+            let lbl=monthLabelFromStart(ks[0])+' – '+monthLabelFromStart(ks[2]);
+            lbl+=!due?' (not due yet)':paid?' (✓ paid)':(mainH&&ks.some(partMonth)?' (partly paid)':'');
+            html+='<option value="'+q+'"'+(dis?' disabled':'')+'>'+esc(lbl)+'</option>';
+            if(!dis&&first===null)first=String(q);
+          }
         }
-        const head=opt.dataset.head;
-        const ri=rows.findIndex(x=>x.h===head&&!x.manual);
-        if(ri<0)return toast('This concession type applies to '+head+' — that head has no billed row for this student','bad');
-        if(lastAutoHead!==null&&lastAutoHead!==head){const pi=rows.findIndex(x=>x.h===lastAutoHead&&!x.manual);
-          if(pi>=0){$('#fcHC_'+pi,ov).value=0;restoreRecv(pi);}}
-        lastAutoHead=head;
-        const amt=concMath(rows[ri],opt);
-        $('#fcHC_'+ri,ov).value=amt>0?amt:0;
-        clampRecv(ri);
-        recalc();
+        sel.innerHTML=html;
+        if(first)sel.value=first;
       };
-      const autoConcRow=(i)=>{
-        const co=$('#fcConc',ov),opt=co.value?co.selectedOptions[0]:null;
-        if(!opt||!opt.value||!rows[i]||rows[i].manual||rows[i].h!==opt.dataset.head)return;
-        lastAutoHead=rows[i].h;
-        const amt=concMath(rows[i],opt);
-        $('#fcHC_'+i,ov).value=amt>0?amt:0;
-        clampRecv(i);
-        recalc();
-      };
-      const render=(mode)=>{
-        const built=buildRows(mode);rows=built.rows;
+      const render=(mode,subKeep)=>{
+        fillSub(mode);
+        const subSel=$('#fcSub',ov);
+        let sub=0;
+        if(mode!=='session'){
+          const opts=$$('option',subSel);
+          if(subKeep!==undefined&&subKeep&&opts.some(o=>o.value===String(subKeep)&&!o.disabled))subSel.value=String(subKeep);
+          const cur=opts.find(o=>o.value===String(subSel.value));
+          if(!cur||cur.disabled){const ok=opts.find(o=>!o.disabled);subSel.value=ok?ok.value:'1';}
+          sub=Number(subSel.value)||1;
+        }
+        const built=buildRows(mode,sub);rows=built.rows;
+        curPerLbl=built.per.label;
         $('#fcPeriod',ov).dataset.label=built.per.label;
         $('#fcPerLbl',ov).textContent='Period: '+built.per.label+(adv>0?' • advance −'+fmtMoney(adv)+' already offset':'');
         $('#fcPBody',ov).innerHTML=rows.map((r,i)=>rowHtml(r,i,built.per.label)).join('')+totalsHtml();
         $$('.fcHCk',ov).forEach(c=>c.addEventListener('change',recalc));
         $$('.fcHAmt',ov).forEach(x=>{x.addEventListener('change',recalc);x.addEventListener('input',recalc);});
-        $$('.fcHCnc',ov).forEach(x=>{x.addEventListener('change',()=>{clampRecv(Number(x.dataset.i));recalc();});x.addEventListener('input',recalc);});
-        $$('.fcHCnc',ov).forEach(x=>x.addEventListener('focus',()=>autoConcRow(Number(x.dataset.i))));
         recalc();
       };
-      $('#fcPeriod',ov).addEventListener('change',()=>{render($('#fcPeriod',ov).value);if($('#fcConc',ov).value)autoConcAll();});
-      $('#fcConc',ov).addEventListener('change',autoConcAll);
+      $('#fcPeriod',ov).addEventListener('change',()=>{render($('#fcPeriod',ov).value);});
+      $('#fcSub',ov).addEventListener('change',()=>{render($('#fcPeriod',ov).value,Number($('#fcSub',ov).value));});
       $('#fcType',ov).addEventListener('change',()=>{const r=$('#fcType',ov).value==='Refund';
         $$('.fc-pay',ov).forEach(x=>x.classList.toggle('hidden',r));$$('.fc-refund',ov).forEach(x=>x.classList.toggle('hidden',!r));});
       $('#fcMode',ov).addEventListener('change',()=>{const ch=$('#fcMode',ov).value==='Cheque';
         $$('.fc-cheq',ov).forEach(x=>x.classList.toggle('hidden',!ch));
+        // R34 — cash deposits have no advice / cheque / TXN number: hide the reference field
+        $('#fcRefWrap',ov).classList.toggle('hidden',$('#fcMode',ov).value==='Cash');
         $('#fcRefL',ov).textContent=ch?'Cheque number':'Reference / Cheque no / TXN';});
+      $('#fcMode',ov).dispatchEvent(new Event('change'));
       $('#fcIfsc',ov).addEventListener('input',()=>{const v=$('#fcIfsc',ov).value.toUpperCase().trim();$('#fcIfsc',ov).value=v;
         const ui={h:$('#fcIfscH',ov),bank:$('#fcBank',ov),branch:$('#fcBranch',ov)};
         if(!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v)){ui.h.textContent='Enter an 11-digit IFSC — the bank + branch auto-fill instantly (all-India IFSC lookup).';ui.h.style.color='';return;}
@@ -4990,51 +5031,56 @@ ACT.fcSave=el=>{
     row={id:uid('fc'),ses:SESS(),recNo:nextNo('REC'),admNo:s.admNo,name:s.name,class:s.class,date:date,head:$('#fcRHead',ov).value,amount:-amtAbs,mode:mode,ref:ref,type:'Refund',by:ME.name,note:$('#fcNote',ov).value};
     auditTxt='−₹'+amtAbs+' '+mode+' refund to '+s.name;notifyTxt='Fee refunded: '+fmtMoney(amtAbs);
   }else{
-    // R29 — particulars-table collection: Amount Received per head (the money actually taken now)
-    // + an optional extra Concession per head (posted to the Concessions register, printed on the receipt).
+    // R29/R34 — particulars-table collection: Amount Received per head (the money actually taken
+    // now). Concessions are NOT granted here any more — they are applied from Finance → Concessions
+    // (bulk apply, single student, ↩ Undo in the ledger) and print on the receipt.
     const HD2=headDue(s);
     const rowStates=$$('.fcHCk',ov).map(c=>{
       const i=c.dataset.i,h=c.dataset.h;
-      return {h:h,ck:c.checked,recv:c.checked?Math.round(Number($('#fcHA_'+i,ov).value)||0):0,cnc:Math.max(0,Math.round(Number($('#fcHC_'+i,ov).value)||0))};
+      return {h:h,ck:c.checked,recv:c.checked?Math.round(Number($('#fcHA_'+i,ov).value)||0):0};
     });
-    const bad=rowStates.find(r=>{if(r.h==='Other')return false;const hr=HD2[r.h];if(hr===undefined)return false;return (r.recv+r.cnc)>hr;});
-    if(bad)return toast('❌ '+bad.h+': received '+fmtMoney(bad.recv)+' + concession '+bad.cnc+' is more than the remaining '+fmtMoney(HD2[bad.h])+' for this head.','bad');
+    const bad=rowStates.find(r=>{if(r.h==='Other')return false;const hr=HD2[r.h];if(hr===undefined)return false;return r.recv>hr;});
+    if(bad)return toast('❌ '+bad.h+': received '+fmtMoney(bad.recv)+' is more than the remaining '+fmtMoney(HD2[bad.h])+' for this head.','bad');
+    // R33 — a month / quarter that is already fully collected cannot be collected again
+    const perSel33=$('#fcPeriod',ov),subSel33=$('#fcSub',ov);
+    if(perSel33&&perSel33.value!=='session'&&subSel33){
+      const qp33=String((planOf(s)||{}).frequency||'Monthly')==='Quarterly';
+      const qn=Math.max(1,Math.min(4,Number(subSel33.value)||1));
+      const ks33=perSel33.value==='Monthly'?(qp33?qMonths(qn):[Math.max(1,Math.min(12,Number(subSel33.value)||1))]):qMonths(qn);
+      const hor33=Math.max(1,monthsElapsed());
+      const perLbl33=(perSel33.dataset&&perSel33.dataset.label)?perSel33.dataset.label:'the selected period';
+      const bad33=rowStates.find(rs=>rs.recv>0&&(rs.h==='Tuition Fee'||rs.h==='Transport Fee')&&headMonthRate(s,rs.h)>0&&monthPeriodState(s,rs.h,ks33,hor33).rem<=0);
+      if(bad33)return toast('❌ '+bad33.h+': '+perLbl33+' is already fully collected for this head — nothing is due for this period. Pick the next unpaid month / quarter in the Collection period selector.','bad');
+    }
     const headsO={};rowStates.forEach(r=>{if(r.ck&&r.recv>0)headsO[r.h]=r.recv;});
-    const concsO={};rowStates.forEach(r=>{if(r.cnc>0)concsO[r.h]=r.cnc;});
     const gross=Object.values(headsO).reduce((a,b)=>a+b,0);
-    const concTotal=Object.values(concsO).reduce((a,b)=>a+b,0);
-    if(!gross&&!concTotal)return toast('Enter an Amount Received on at least one head (or a concession to grant)','bad');
+    if(!gross)return toast('Enter an Amount Received on at least one head','bad');
     if(mode==='Online Gateway'&&!ref)return toast('Gateway / bank transaction reference is required','bad');
     const before=studentDue(s);
-    // 1) post the calculated late fine so the receipt balance is complete
+    // post the calculated late fine so the receipt balance is complete
     if(before.late>0){
       tbl('fine').unshift({id:uid('fn'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,amount:before.late,type:'Late fee',reason:'Late fee (auto) — instalments up to '+monthsElapsed(),date:today(),auto:1,fineUpto:monthsElapsed()});
       audit('ADD','fine',s.admNo,'late fine ₹'+before.late+' (auto)');
     }
-    // 2) concession-only grant (no money taken): post the concession rows, no receipt
-    if(!gross&&concTotal>0){
-      const concName=$('#fcConc',ov).value||'On-the-spot';
-      Object.keys(concsO).forEach(h=>{
-        tbl('feeDisc').unshift({id:uid('fd'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,head:h,amount:concsO[h],type:concName,reason:'Granted at fee collection ('+date+')',approvedBy:ME.name,date:date});
-      });
-      audit('ADD','feeDisc',s.admNo,'concession '+concName+' −'+fmtMoney(concTotal)+' from '+s.name+' (heads: '+Object.keys(concsO).join(', ')+') — no payment collected');
-      notify('Concession granted: '+fmtMoney(concTotal),s.name+' ('+s.class+') — no payment collected','Fee','adm:'+s.admNo);
-      save();closeModal();rerender();toast('Concession granted ✓ — fee details updated (no payment collected)','ok');
-      return;
-    }
-    // 3) receipt (amount = money received; concessions are posted below and print per head)
-    const concName=$('#fcConc',ov).value||'';
     const recNo=nextNo('REC');
     const perSel=$('#fcPeriod',ov);
     const perLbl=(perSel&&perSel.dataset.label)?perSel.dataset.label:sessPeriodLabel();
-    Object.keys(concsO).forEach(h=>{
-      tbl('feeDisc').unshift({id:uid('fd'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,head:h,amount:concsO[h],type:concName||'On-the-spot',reason:'Granted at fee collection (receipt '+recNo+', period '+perLbl+')',approvedBy:ME.name,date:date});
+    // R34 — per-head coverage labels: exactly which session-months this payment settles (the money
+    // covers the earliest unsettled months first), e.g. "( Aug 2025 – Dec 2025 )" — printed on the receipt.
+    const periodsO={};
+    Object.keys(headsO).forEach(h=>{
+      const rate=headMonthRate(s,h);
+      if(rate>0&&(h==='Tuition Fee'||h==='Transport Fee')){
+        const hor=Math.max(1,monthsElapsed()),covB=headCovMonths(s,h),after=covB+headsO[h]/rate;
+        const kFrom=Math.min(hor,Math.floor(covB)+1),kTo=Math.min(hor,Math.ceil(after));
+        if(kTo>=kFrom)periodsO[h]=kFrom===kTo?monthLabelFromStart(kFrom):monthLabelFromStart(kFrom)+' \u2013 '+monthLabelFromStart(kTo);
+      }
     });
-    row={id:uid('fc'),ses:SESS(),recNo:recNo,admNo:s.admNo,name:s.name,class:s.class,date:date,head:Object.keys(headsO).join(', '),heads:headsO,gross:gross,concs:concsO,concName:concName,concAmt:concTotal,amount:gross,period:perLbl,periodMode:perSel?perSel.value:'session',mode:mode,ref:ref,type:'Payment',by:ME.name,note:$('#fcNote',ov).value};
+    row={id:uid('fc'),ses:SESS(),recNo:recNo,admNo:s.admNo,name:s.name,class:s.class,date:date,head:Object.keys(headsO).join(', '),heads:headsO,gross:gross,concs:{},concName:'',concAmt:0,amount:gross,period:perLbl,periods:periodsO,periodMode:perSel?perSel.value:'session',mode:mode,ref:ref,type:'Payment',by:ME.name,note:$('#fcNote',ov).value};
     if(isChq){row.ifsc=($('#fcIfsc',ov).value||'').toUpperCase().trim();row.bank=$('#fcBank',ov).value.trim();row.branch=$('#fcBranch',ov).value.trim();}
     amtAbs=gross;
-    auditTxt='₹'+gross+' '+mode+' from '+s.name+' (heads: '+Object.keys(headsO).join(', ')+(concTotal?', concession −'+fmtMoney(concTotal)+(concName?' '+concName:''):'')+')';
-    notifyTxt='Fee received: '+fmtMoney(gross)+(concTotal?' (concession −'+fmtMoney(concTotal)+')':'');
+    auditTxt='₹'+gross+' '+mode+' from '+s.name+' (heads: '+Object.keys(headsO).join(', ')+')';
+    notifyTxt='Fee received: '+fmtMoney(gross);
   }
   tbl('feeColl').unshift(row);
   row.balanceAfter=studentDue(s).due;
@@ -5086,19 +5132,30 @@ function schoolHeaderHTML(){
 // the payment line, Cashier / Manager sign-off and the parents' note.
 // Per-head Total and Concession come LIVE from the billing engine (headBilled/headConc), so the
 // receipt always shows the complete fee details including every concession the student has received.
-function receiptHTML(row,nd,copyLbl){
+// R33 — compact print profile: the Parent's copy (2 slips on one A4 page) renders ~30% smaller so
+// both copies fit a single page at the browser's default 100% scale — no manual print-scaling needed.
+const PRT_COMPACT='.prt-doc{padding:9px 12px!important;margin:0 auto 6px!important;font-size:10.4px!important;line-height:1.3!important;max-width:100%!important;border-radius:8px!important}'+
+'.prt-doc p{margin:2.5px 0!important}.prt-doc table{margin:3px 0 4px!important}'+
+'.prt-doc th{padding:2.5px 5px!important;font-size:9.5px!important}.prt-doc td{padding:2.5px 5px!important;font-size:9.7px!important}'+
+'.prt-doc .small{font-size:8.8px!important}.prt-doc .muted{font-size:8.8px!important}'+
+'.prt-sign{margin-top:14px!important}.prt-sign div{width:150px;font-size:9.5px!important}';
+function receiptHTML(row,nd,copyLbl,variant){
+  const isParent=variant==='parent',compact=!!variant;
+  const K=compact?{lg:34,lgn:15,nm:15.5,ad:9.5,tag:8.5,tt:12.5,tm:'5px 0 3px',dv:'2px 0 6px',ig:'16px',im:'0 0 6px',gw:158,gp:'1.5px 0',cs:13}:{lg:46,lgn:20,nm:21,ad:11.5,tag:9.5,tt:16,tm:'10px 0 4px',dv:'2px 0 10px',ig:'26px',im:'0 0 10px',gw:200,gp:'2.5px 0',cs:10};
   const s=DB.meta.school,refund=row.type==='Refund'||Number(row.amount)<0;
   const stu=rowById(row.admNo,'students');
   const m2=v=>Number(v||0).toFixed(2);
-  const tag=copyLbl?'<div style="text-align:right;margin:-2px 0 2px"><span style="border:1px dashed #64748b;border-radius:5px;padding:1px 8px;font-size:9.5px;color:#475569">'+esc(copyLbl)+'</span></div>':'';
-  const logo=s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="" style="width:46px;height:46px;object-fit:contain">':'<div style="width:46px;height:46px;border-radius:10px;background:#1e1b4b;color:#fff;font-weight:800;font-size:20px;display:flex;align-items:center;justify-content:center">'+esc(s.logo||'S')+'</div>';
-  const head='<div style="display:flex;align-items:center;gap:14px">'+logo+'<div style="flex:1;text-align:center"><div style="font-size:21px;font-weight:800;letter-spacing:.4px">'+esc(s.name)+'</div><div style="font-size:11.5px;font-weight:600">'+esc([s.addr,s.city,s.pin].filter(Boolean).join(', '))+'</div>'+(s.board||s.affNo?'<div class="small muted">'+esc([s.board,s.affNo?('Affiliation No. '+s.affNo):''].filter(Boolean).join(' • '))+'</div>':'')+'</div><div style="width:46px;flex:none"></div></div>';
-  const gi=(l,v)=>'<div style="display:flex;gap:6px;padding:2.5px 0"><span style="width:200px;font-weight:700;flex:none">'+esc(l)+'</span><span>:</span><span style="flex:1">'+esc(v==null||v===''?'—':String(v))+'</span></div>';
+  const tag=copyLbl?'<div style="text-align:right;margin:-2px 0 2px"><span style="border:1px dashed #64748b;border-radius:5px;padding:1px 8px;font-size:'+K.tag+'px;color:#475569">'+esc(copyLbl)+'</span></div>':'';
+  const logo=s.logoImg?'<img src="'+esc(s.logoImg)+'" alt="" style="width:'+K.lg+'px;height:'+K.lg+'px;object-fit:contain">':'<div style="width:'+K.lg+'px;height:'+K.lg+'px;border-radius:10px;background:#1e1b4b;color:#fff;font-weight:800;font-size:'+K.lgn+'px;display:flex;align-items:center;justify-content:center">'+esc(s.logo||'S')+'</div>';
+  const head='<div style="display:flex;align-items:center;gap:14px">'+logo+'<div style="flex:1;text-align:center"><div style="font-size:'+K.nm+'px;font-weight:800;letter-spacing:.4px">'+esc(s.name)+'</div><div style="font-size:'+K.ad+'px;font-weight:600">'+esc([s.addr,s.city,s.pin].filter(Boolean).join(', '))+'</div>'+(s.board||s.affNo?'<div class="small muted">'+esc([s.board,s.affNo?('Affiliation No. '+s.affNo):''].filter(Boolean).join(' • '))+'</div>':'')+'</div><div style="width:'+K.lg+'px;flex:none"></div></div>';
+  const gi=(l,v)=>'<div style="display:flex;gap:6px;padding:'+K.gp+'"><span style="width:'+K.gw+'px;font-weight:700;flex:none">'+esc(l)+'</span><span>:</span><span style="flex:1">'+esc(v==null||v===''?'—':String(v))+'</span></div>';
   let rowsHtml='',tB=0,tC=0,tR=0,tBal=0,n=0,tEarlier=0;const earlierParts=[];
   if(!refund&&row.heads&&stu){
     // R32 — receipt Balance = the TRUE remaining after this receipt (advance-adjusted headDue),
     // exactly what the Collect modal showed. Earlier payments and the advance are spelled out in a
     // reconciliation note so Total − Concession − Received − earlier − advance = Balance on paper.
+    // R34 — the Parent's copy drops the Balance column and the note (parents only need what was paid);
+    // period labels print only on Tuition / Transport and show the exact months THIS payment covers.
     const B=headBilled(stu),HC=headConc(stu),HDp=headDue(stu),HRp=headRemain(stu),per=row.period||sessPeriodLabel();
     Object.keys(row.heads).forEach(h=>{
       const recv=Math.round(row.heads[h]||0);
@@ -5109,26 +5166,31 @@ function receiptHTML(row,nd,copyLbl){
       if(rem!=null){const earlier=Math.max(0,Math.round(billed-rem-conc)-recv);
         if(earlier>0){tEarlier+=earlier;earlierParts.push(h+' '+m2(earlier));}}
       tB+=billed;tC+=conc;tR+=recv;if(due!=null)tBal+=Math.max(0,due);
-      rowsHtml+='<tr><td class="c">'+(++n)+'</td><td>'+esc(h)+(h==='Late Fine'?'':' ( '+esc(per)+' )')+'</td><td style="text-align:right">'+m2(billed)+'</td><td style="text-align:right">'+m2(conc)+'</td><td style="text-align:right">'+m2(recv)+'</td><td style="text-align:right">'+(due==null?'—':m2(Math.max(0,due)))+'</td></tr>';
+      const perH=(h==='Tuition Fee'||h==='Transport Fee')?((row.periods&&row.periods[h])||per):'';
+      rowsHtml+='<tr><td class="c">'+(++n)+'</td><td>'+esc(h)+(perH?' ( '+esc(perH)+' )':'')+'</td><td style="text-align:right">'+m2(billed)+'</td><td style="text-align:right">'+m2(conc)+'</td><td style="text-align:right">'+m2(recv)+'</td>'+(isParent?'':'<td style="text-align:right">'+(due==null?'—':m2(Math.max(0,due)))+'</td>')+'</tr>';
     });
   }else{
     const hs=row.heads||{[row.head||'Fee']:Math.abs(Number(row.amount))};
-    Object.keys(hs).forEach(h=>{const recv=Math.round(hs[h]||0);tR+=recv;rowsHtml+='<tr><td class="c">'+(++n)+'</td><td>'+esc(h)+'</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">'+m2(recv)+'</td><td style="text-align:right">—</td></tr>';});
+    Object.keys(hs).forEach(h=>{const recv=Math.round(hs[h]||0);tR+=recv;rowsHtml+='<tr><td class="c">'+(++n)+'</td><td>'+esc(h)+'</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">'+m2(recv)+'</td>'+(isParent?'':'<td style="text-align:right">—</td>')+'</tr>';});
   }
-  const totalRow='<tr style="background:#eef2f7;font-weight:800"><td colspan="2" style="text-align:right">Total Amount</td><td style="text-align:right">'+m2(tB)+'</td><td style="text-align:right">'+m2(tC)+'</td><td style="text-align:right">'+m2(tR)+'</td><td style="text-align:right">'+m2(tBal)+'</td></tr>';
+  const totalRow='<tr style="background:#eef2f7;font-weight:800"><td colspan="2" style="text-align:right">Total Amount</td><td style="text-align:right">'+m2(tB)+'</td><td style="text-align:right">'+m2(tC)+'</td><td style="text-align:right">'+m2(tR)+'</td>'+(isParent?'':'<td style="text-align:right">'+m2(tBal)+'</td>')+'</tr>';
   const sig=sigBlockHTML('feeReceipt',[],null);
+  // R34 — cash deposits carry no advice / bank / reference details: print nothing after "Received by Cash Payment"
+  const payParts=[];
+  if(row.bank)payParts.push('Bank: '+esc(row.bank)+(row.ifsc?' (IFSC '+esc(row.ifsc)+(row.branch?' • '+esc(row.branch):'')+')':''));
+  if(row.ref)payParts.push('Ref. Number: '+esc(row.ref));
   return '<div class="prt-doc">'+tag+head+
-  '<p class="c" style="margin:10px 0 4px"><b style="font-size:16px;letter-spacing:1.5px">'+(refund?'FEE REFUND RECEIPT':'FEE RECEIPT')+'</b></p>'+
-  '<div style="border-top:1px dashed #475569;margin:2px 0 10px"></div>'+
-  '<div style="display:flex;gap:26px;margin:0 0 10px"><div style="flex:1">'+
-  gi('Transaction ID',row.ref||row.recNo)+gi('Name of the student',row.name)+gi('Father Name',stu&&stu.father)+gi('Mother Name',stu&&stu.mother)+gi('Unique ID / Enrollment Code',row.admNo)+
+  '<p class="c" style="margin:'+K.tm+'"><b style="font-size:'+K.tt+'px;letter-spacing:1.5px">'+(refund?'FEE REFUND RECEIPT':'FEE RECEIPT')+'</b></p>'+
+  '<div style="border-top:1px dashed #475569;margin:'+K.dv+'"></div>'+
+  '<div style="display:flex;gap:'+K.ig+';margin:'+K.im+'"><div style="flex:1">'+
+  gi('Transaction ID',row.ref&&row.mode!=='Cash'?row.ref:row.recNo)+gi('Name of the student',row.name)+gi('Father Name',stu&&stu.father)+gi('Mother Name',stu&&stu.mother)+gi('Unique ID / Enrollment Code',row.admNo)+
   '</div><div style="flex:1">'+
   gi('Transaction Date',fmtDate(row.date))+gi('Receipt No.',row.recNo)+gi('Admission No',row.admNo)+gi('Class',row.class)+gi('Academic Year',academicYearLabel())+
   '</div></div>'+
-  '<table style="margin:0 0 8px"><thead><tr><th style="width:34px">SR.No</th><th>Particulars</th><th style="text-align:right;width:110px">Total Amount</th><th style="text-align:right;width:100px">Concession</th><th style="text-align:right;width:120px">Amount Received</th><th style="text-align:right;width:90px">Balance</th></tr></thead><tbody>'+rowsHtml+totalRow+'</tbody></table>'+
-  (!refund&&stu&&(tEarlier>0||headAdvance(stu)>0)?'<p class="small" style="margin:4px 0 0"><b>Balance</b> = Total Amount − Concession − Amount Received'+(tEarlier>0?' − amounts paid earlier on these heads <b>'+m2(tEarlier)+'</b> ('+esc(earlierParts.join(', '))+')':'')+(headAdvance(stu)>0?' − advance / excess payment adjusted <b>'+m2(headAdvance(stu))+'</b>':'')+'. These adjustments are already reflected in the Balance column.</p>':'')+
+  '<table style="margin:0 0 8px"><thead><tr><th style="width:34px">SR.No</th><th>Particulars</th><th style="text-align:right;width:110px">Total Amount</th><th style="text-align:right;width:100px">Concession</th><th style="text-align:right;width:120px">Amount Received</th>'+(isParent?'':'<th style="text-align:right;width:90px">Balance</th>')+'</tr></thead><tbody>'+rowsHtml+totalRow+'</tbody></table>'+
+  (!refund&&!isParent&&stu&&(tEarlier>0||headAdvance(stu)>0)?'<p class="small" style="margin:4px 0 0"><b>Balance</b> = Total Amount − Concession − Amount Received'+(tEarlier>0?' − amounts paid earlier on these heads <b>'+m2(tEarlier)+'</b> ('+esc(earlierParts.join(', '))+')':'')+(headAdvance(stu)>0?' − advance / excess payment adjusted <b>'+m2(headAdvance(stu))+'</b>':'')+'. These adjustments are already reflected in the Balance column.</p>':'')+
   '<p style="margin:8px 0 0">'+(refund?'Refunded by ':'Received by ')+'<b>'+esc(row.mode==='Online Gateway'?'Online':row.mode)+'</b> Payment</p>'+
-  '<p style="margin:2px 0 0">Bank: '+esc(row.bank||'()')+(row.ifsc?' (IFSC '+esc(row.ifsc)+(row.branch?' • '+esc(row.branch):'')+')':'')+', Ref. Number: '+esc(row.ref||'—')+', Date: '+fmtDate(row.date)+'</p>'+
+  (row.mode!=='Cash'&&payParts.length?'<p style="margin:2px 0 0">'+payParts.join(', ')+'</p>':'')+
   (sig?'<div style="text-align:right">'+sig+'</div>':'')+
   '<div style="text-align:right;margin-top:12px;font-weight:800">Cashier / Manager</div>'+
   '<p class="small" style="margin-top:12px"><b>Note:</b> Parents are requested to preserve this receipt for future clarifications in respect of fee paid by you. Fee once paid will not be refunded or transferred. Cheques subject to realization.</p>'+
@@ -5149,9 +5211,11 @@ ACT.fcPrintGo=el=>{
   const r=tbl('feeColl').find(x=>x.recNo===el.dataset.rec);if(!r)return toast('Receipt not found','bad');
   const stu=rowById(r.admNo,'students');const nd=stu?studentDue(stu):null;closeModal();
   if(el.dataset.mode==='parent'){
-    const copy=lbl=>'<div style="border:1px dashed #94a3b8;border-radius:10px;padding:10px 14px;margin-bottom:10px">'+receiptHTML(r,nd,lbl)+'</div>';
+    // R33/R34 — compact profile: both copies fit one A4 page at 100% scale; the Parent's copy has no
+    // Balance column and no reconciliation note (parents only need what was paid)
+    const copy=lbl=>'<div style="border:1px dashed #94a3b8;border-radius:10px;padding:6px 10px;margin-bottom:6px">'+receiptHTML(r,nd,lbl,'parent')+'</div>';
     printHTML('Receipt '+r.recNo+' (2 copies)',copy('Office Copy')+'<div style="text-align:center;color:#94a3b8;margin:2px 0">— — — ✂ — — —</div>'+copy("Parent's Copy"),
-      {css:'.prt-doc{page-break-inside:avoid}',bare:1});
+      {css:'.prt-doc{page-break-inside:avoid}'+PRT_COMPACT,bare:1});
   }else{
     printHTML('Receipt '+r.recNo,receiptHTML(r,nd,'Office Copy'),{css:'.prt-doc{page-break-after:always}',bare:1});
   }
@@ -5427,10 +5491,17 @@ function scrConc(){
   '<div class="f"><label>Fee head (auto — follows the type)</label><select id="ccHead">'+heads.map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
   '<div class="f"><label>Value override (blank = master value)</label><input id="ccVal" type="number" min="0"></div></div>'+
   '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button class="btn btn-pri" data-act="concPreview">👁️ Preview</button><button class="btn btn-pri" data-act="concApply" id="ccApplyBtn" style="display:none">✅ Apply to <span id="ccN">0</span> students (₹<span id="ccT">0</span>)</button><span class="small muted" id="ccMsg">Preview first — then apply.</span></div>'+
+  '<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px"><h3 style="margin:0 0 4px">👤 Apply to ONE student</h3><p class="small muted mb">If a concession was applied to a student by mistake, remove it with ↩ Undo in the ledger below. Concessions are no longer entered in the Collect Fee window — apply them here (single or bulk) and they reduce the Due everywhere and print on the receipt.</p>'+
+  '<div class="frm" style="grid-template-columns:1fr 1fr">'+
+  '<div class="f"><label>Student</label><select id="coStu">'+tbl('students').filter(st=>st.status==='Active').map(st=>'<option value="'+esc(st.admNo)+'">'+esc(st.name)+' ('+esc(st.class)+' • '+esc(st.admNo)+')</option>').join('')+'</select></div>'+
+  '<div class="f"><label>Fee head</label><select id="coHead">'+heads.map(h=>'<option>'+h+'</option>').join('')+'</select></div>'+
+  '<div class="f"><label>Amount (₹)</label><input id="coAmt" type="number" min="1"></div>'+
+  '<div class="f"><label>Reason / type note</label><input id="coWhy" placeholder="e.g. Sibling concession"></div></div>'+
+  '<div style="margin-top:6px">'+(can('feeDisc','a')?'<button class="btn btn-pri" data-act="concOne">➕ Apply concession</button>':'')+'<span class="small muted" style="margin-left:8px">The student\'s Due reduces instantly — undo any time from the ledger below.</span></div></div>'+
   '<div id="ccList" style="max-height:230px;overflow:auto;margin-top:10px"></div></div>'+
   '<div><div class="card"><h3>By concession type</h3>'+miniTable([[k=>esc(k),'Type'],[k=>fmtMoney(byType[k]),'Amount']],Object.keys(byType).length?Object.keys(byType).sort():['—'])+'</div>'+
   '<div class="card mt16"><h3>Concession ledger (session)</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Type</th><th>Head</th><th class="num">Amount</th><th>Reason</th><th>Date</th><th></th></tr></thead><tbody>'+
-  (rows.slice(0,40).map(r=>'<tr><td>'+esc(r.name||r.admNo)+' <span class="small muted">('+esc(r.admNo)+')</span></td><td>'+esc(r.type||'—')+'</td><td>'+esc(r.head||'—')+'</td><td class="num"><b style="color:#047857">−'+fmtMoney(r.amount)+'</b></td><td class="small">'+esc(r.reason||'')+'</td><td class="small">'+esc(fmtDate(r.date))+'</td><td>'+(can('feeDisc','d')?'<button class="act-b del" title="Remove concession" data-act="concDel" data-id="'+esc(r.id)+'">🗑️</button>':'')+'</td></tr>').join('')||'<tr><td colspan="7"><div class="empty">No concessions posted yet</div></td></tr>')+
+  (rows.slice(0,40).map(r=>'<tr><td>'+esc(r.name||r.admNo)+' <span class="small muted">('+esc(r.admNo)+')</span></td><td>'+esc(r.type||'—')+'</td><td>'+esc(r.head||'—')+'</td><td class="num"><b style="color:#047857">−'+fmtMoney(r.amount)+'</b></td><td class="small">'+esc(r.reason||'')+'</td><td class="small">'+esc(fmtDate(r.date))+'</td><td>'+(can('feeDisc','d')?'<button class="btn btn-ghost btn-sm" title="Undo this concession — the student\'s pending Due goes back up" data-act="concDel" data-id="'+esc(r.id)+'">↩ Undo</button>':'')+'</td></tr>').join('')||'<tr><td colspan="7"><div class="empty">No concessions posted yet</div></td></tr>')+
   '</tbody></table></div></div></div></div>';
   $('#ccType').addEventListener('change',()=>{const o=$('#ccType').selectedOptions[0];if(o&&o.dataset.head)$('#ccHead').value=o.dataset.head;});
   $('#ccCls').addEventListener('change',()=>{$('#ccList').innerHTML='';$('#ccApplyBtn').style.display='none';$('#ccMsg').textContent='Preview first — then apply.';});
@@ -5465,14 +5536,24 @@ ACT.concApply=()=>{
     audit('ADD','feeDisc','','bulk concession "'+tn+'" → '+n+' students ('+head+') total −₹'+total);
     save();closeModal();rerender();toast(n+' students — concession applied ✓','ok');};}});
 };
+ACT.concOne=el=>{
+  if(!can('feeDisc','a'))return toast('Permission denied','bad');
+  const adm=$('#coStu').value,s=tbl('students').find(x=>String(x.admNo)===String(adm));
+  if(!s)return toast('Pick a student','bad');
+  const head=$('#coHead').value,amt=Math.round(Number($('#coAmt').value)||0),why=($('#coWhy').value||'').trim();
+  if(!Number.isFinite(amt)||amt<=0)return toast('Enter a valid concession amount','bad');
+  tbl('feeDisc').unshift({id:uid('fd'),ses:SESS(),admNo:s.admNo,name:s.name,class:s.class,head:head,amount:amt,type:why||'On-the-spot',reason:why||'Manual concession ('+today()+')',approvedBy:ME.name,date:today()});
+  audit('ADD','feeDisc',s.admNo,'manual concession −'+fmtMoney(amt)+' ('+head+') from '+s.name+(why?' — '+why:''));
+  save();rerender();toast('Concession applied to '+s.name+' — Due reduced ✓ (undo from the ledger below)','ok');
+};
 ACT.concDel=el=>{
   if(!can('feeDisc','d'))return toast('Permission denied','bad');
   const r=rowById(el.dataset.id,'feeDisc');if(!r)return;
-  if(!confirm('Remove this concession? '+esc(r.name||r.admNo)+' −'+fmtMoney(r.amount)))return;
+  if(!confirm('Undo this concession? '+(r.name||r.admNo)+' −'+fmtMoney(r.amount)+' — their pending Due will go back up.'))return;
   delRow('feeDisc',r.id);
-  undoPush('Concession removed',{type:'del',tab:'feeDisc',row:r});
-  audit('DEL','feeDisc',r.admNo,'concession removed −₹'+r.amount+' '+(r.type||''));
-  save();rerender();toast('Concession removed — Due added back','ok');
+  undoPush('Concession undone',{type:'del',tab:'feeDisc',row:r});
+  audit('DEL','feeDisc',r.admNo,'concession undone −₹'+r.amount+' '+(r.type||''));
+  save();rerender();toast('Concession undone — Due restored ✓','ok');
 };
 ACT.concExport=()=>{
   if(ME.role==='student'||(DB.security[ME.role]||{}).exportOK===false)return toast('Export not available for your role','bad');
