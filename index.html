@@ -337,6 +337,12 @@ a[data-act="iceEdit"]:hover{background:var(--pri-soft);outline:2px dashed #c7d2f
 .subtabs .stb{white-space:nowrap;flex:0 0 auto;padding:6px 13px;border-radius:20px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:600;color:#4b5563;cursor:pointer;transition:.15s}
 .subtabs .stb:hover{border-color:var(--pri2);color:var(--pri)}
 .subtabs .stb.on{background:var(--pri);border-color:var(--pri);color:#fff}
+/* Round 37 — breadcrumbs: the clickable path above every screen (Home › Group › Module › deep view) */
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:8px 0 2px;font-size:12px}
+.crumbs .crumb{white-space:nowrap;padding:3px 10px;border-radius:14px;border:1px dashed transparent;background:transparent;font-size:12px;font-weight:600;color:var(--mut);cursor:pointer;transition:.15s}
+.crumbs button.crumb:hover{border-color:var(--pri2);background:#fff;color:var(--pri);text-decoration:none}
+.crumbs .crumb.on{color:var(--ink);font-weight:800;background:#eef2ff;border-color:#e0e7ff;border-style:solid;cursor:default}
+.crumbs .crumb-sep{color:#c7cdd8;font-weight:700;padding:0 4px;user-select:none}
 .tt-tbl td.brk-c,.tt-tbl th.brk{background:#fdf2f8;font-size:10.5px;color:#b45309}
 .perm-cell{width:34px;height:22px;border-radius:6px;border:1.5px solid var(--line);background:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
 .perm-cell.on{background:var(--ok-soft);border-color:var(--ok);color:var(--ok);font-weight:800}
@@ -1151,16 +1157,50 @@ function renderAll(){
 
 function findMod(id){return MODS.find(m=>m.id===id);};
 
+// ---------- Round 37 breadcrumbs: a visible, clickable path on EVERY screen ----------
+// Trail = 🏠 Home › Group › Module › (deep view). Every segment is a real link running the same nav()
+// the sidebar uses, so the target opens directly — like a browser address bar for the ERP.
+// Screens add their deep segment via bcPush(label, navId) — Timetable pushes "Teacher-wise — Priya
+// Sharma" whenever the view changes, Class Teacher & Subjects the picked class, Bulk Assign the subject,
+// Room-wise Stock the room. bcPush is rAF-deferred and renderCrumbs() REBUILDS the bar inside #main, so
+// the path also survives the partial re-renders every screen does when you switch its internal views.
+let BC_EXTRA=[];let BC_T=null;
+function bcPush(label,navId){BC_EXTRA=[{label:label,nav:navId||''}];scheduleCrumbs();};
+function scheduleCrumbs(){if(BC_T)return;BC_T=requestAnimationFrame(()=>{BC_T=null;try{renderCrumbs();}catch(e){console.error(e);}});};
+function renderCrumbs(){
+  const main=$('#main');if(!main||!ME)return;
+  const old=main.querySelector('.crumbs');if(old)old.remove();
+  let trail=[];
+  const m=findMod(CUR.mod);
+  if(CUR.mod==='__hub')trail=[{label:'🏠',nav:homeModule(),title:'Home'},{label:'🗺️ ERP Map — every module'}];
+  else if(CUR.mod==='help')trail=[{label:'🏠',nav:homeModule(),title:'Home'},{label:'Support',nav:'__hub',title:'Open the ERP map — Support modules'},{label:'❓ Help & Docs'}];
+  else if(CUR.mod==='security')trail=[{label:'🏠',nav:homeModule(),title:'Home'},{label:'System & Security',nav:'__hub',title:'Open the ERP map — System & Security modules'},{label:'🛡️ Security & Privacy Center'}];
+  else if(m)trail=[{label:'🏠',nav:homeModule(),title:'Home'},{label:m.grp,nav:'__hub',title:'Open the ERP map — every module of '+m.grp},{label:((m.icon||'')+' '+m.name).trim(),nav:m.id,title:'Reopen '+m.name+' directly'}];
+  else trail=[{label:'🏠',nav:homeModule(),title:'Home'}];
+  BC_EXTRA.forEach(b=>trail.push({label:b.label,nav:b.nav,title:b.label}));
+  if(!trail.length)return;
+  const bar='<nav class="crumbs" aria-label="Breadcrumb path">'+trail.map((t,i)=>{
+    const last=i===trail.length-1;
+    const lbl=esc(String(t.label).trim());
+    if(last||!t.nav)return '<span class="crumb on"'+(last?' aria-current="page"':'')+' title="'+esc(t.title||'You are here')+'">'+lbl+'</span>';
+    return '<button class="crumb" data-nav="'+esc(t.nav)+'" title="'+esc((t.title||'Open directly')+' — click to open')+'">'+lbl+'</button>';
+  }).join('<span class="crumb-sep" aria-hidden="true">›</span>')+'</nav>';
+  const ph=main.querySelector('.page-h');
+  if(ph&&ph.parentNode===main)ph.insertAdjacentHTML('afterend',bar);else main.insertAdjacentHTML('afterbegin',bar);
+};
+
 function renderMain(){
   const m=findMod(CUR.mod);
   const root=$('#main');
   root.scrollTop=0;
   if(!ME){root.innerHTML='';return;}
-  if(CUR.mod==='__hub'){renderHub();return;}
-  if(CUR.mod==='help'){renderHelp();return;}
-  if(CUR.mod==='security'){renderSecurityCenter();return;}
+  if(CUR.mod==='__hub'){BC_EXTRA=[];renderHub();renderCrumbs();return;}
+  if(CUR.mod==='help'){BC_EXTRA=[];renderHelp();renderCrumbs();return;}
+  if(CUR.mod==='security'){BC_EXTRA=[];renderSecurityCenter();renderCrumbs();return;}
   if(!m||!canAny(m.id)){root.innerHTML='<div class="empty"><div class="e-ic">🚫</div><b>Module not available for your role</b><p class="small">Ask the Admin to grant access in Permission Matrix.</p></div>';return;}
+  BC_EXTRA=[]; // screens push their deep views via bcPush() while rendering — scheduled to land after re-renders
   try{m.scr();}catch(e){root.innerHTML='<div class="empty"><div class="e-ic">⚠️</div><b>Screen error</b><p class="small">'+esc(e.message)+'</p></div>';console.error(e);}
+  try{renderCrumbs();}catch(e){console.error(e);}
   try{injectSubtabs(m);}catch(e){console.error(e);}
   try{injectPrintButtons();}catch(e){console.error(e);}
   window.scrollTo(0,0);
@@ -1450,7 +1490,24 @@ function fieldHtml(tab,f,val){
   const ph=f.ph?' placeholder="'+esc(f.ph)+'"':'';
   let inp='';
   const opts=typeof f.o==='function'?f.o():(f.o||[]);
-  if(f.t==='sel'){inp='<select name="'+esc(f.k)+'"><option value="">— select —</option>'+ opts.map(o=>'<option value="'+esc(o)+'"'+(String(val)===String(o)?' selected':'')+'>'+esc(o)+'</option>').join('')+'</select>';}
+  if(f.snl){ // staff-name picker: the dropdown list comes straight from the Staff Master (stored as the staff NAME, which is what every module reads)
+    const dlid='dl_'+esc(f.k)+'_'+Math.floor(Math.random()*1e6);
+    inp='<input name="'+esc(f.k)+'" list="'+dlid+'" placeholder="type to search staff…" value="'+esc(val==null?'':val)+'" autocomplete="off"><datalist id="'+dlid+'">'+tbl('staff').filter(s=>s.status==='Active').map(s=>'<option value="'+esc(s.name)+'">'+esc((s.desig||'')+(s.empId?' • '+s.empId:''))+'</option>').join('')+'</datalist>';
+  }
+  else if(f.t==='sel'){inp='<select name="'+esc(f.k)+'"><option value="">— select —</option>'+ opts.map(o=>'<option value="'+esc(o)+'"'+(String(val)===String(o)?' selected':'')+'>'+esc(o)+'</option>').join('')+'</select>';
+    // Round 36 — inline quick-create: a sel field can carry addnew{label,tab,ph,sel:{l,o},selK} so a missing
+    // master row (e.g. a Room in Classes & Sections) is created right inside the open form — no module hopping
+    if(f.addnew){inp+='<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" data-anbtn="'+esc(f.k)+'">＋ '+esc(f.addnew)+'</button>'+
+      '<span id="anBox_'+esc(f.k)+'" style="display:none;gap:6px;align-items:center;flex-wrap:wrap">'+
+      '<input id="anName_'+esc(f.k)+'" placeholder="'+esc(f.addnewPh||'New name')+'" style="max-width:200px">'+
+      (f.addnewSel?'<select id="anSel_'+esc(f.k)+'" style="max-width:170px"><option value="">'+esc(f.addnewSel.l)+'</option>'+f.addnewSel.o.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select>':'')+
+      '<button type="button" class="btn btn-pri btn-sm" data-ansave="'+esc(f.k)+'" data-antab="'+esc(f.addnewTab)+'">✅ Create</button>'+
+      '<button type="button" class="btn btn-ghost btn-sm" data-anx="'+esc(f.k)+'">✕</button></span></div>';}
+  }
+  else if(f.dl){ // Round 36 — suggestion datalist from any master (soft: typing a new value is allowed)
+    const dlid='dl_'+esc(f.k)+'_'+Math.floor(Math.random()*1e6);
+    const dlOpts=(typeof f.dl==='function'?f.dl():f.dl)||[];
+    inp='<input name="'+esc(f.k)+'" list="'+dlid+'" placeholder="'+esc(f.ph||'type to search…')+'" value="'+esc(val==null?'':val)+'" autocomplete="off"><datalist id="'+dlid+'">'+dlOpts.map(o=>'<option value="'+esc(o)+'"></option>').join('')+'</datalist>';}
   else if(f.ref){const refRows=tbl(f.ref);const dsp=T[f.ref].dsp||(x=>x.name||x.title||'');
     const dlid='dl_'+esc(f.k)+'_'+Math.floor(Math.random()*1e6);
     inp='<input name="'+esc(f.k)+'" list="'+dlid+'" placeholder="type a name — search…" value="'+esc(val)+'" autocomplete="off"><datalist id="'+dlid+'">'+refRows.map(rr=>{const id=rr[T[f.ref].key]||rr.id;const lb=dsp(rr)+(rr.class?' — '+rr.class:'');return '<option value="'+esc(id)+'">'+esc(lb)+'</option>';}).join('')+'</datalist>';}
@@ -1479,6 +1536,39 @@ function formHtml(tab,row){
   }).join('')+'</div>';
 };
 
+// Round 36 — wire the inline quick-create boxes (data-anbtn) of an open form modal
+function wireAddNew(ov,tab){
+  $$('[data-anbtn]',ov).forEach(b=>b.onclick=()=>{const k=b.dataset.anbtn;const box=$('#anBox_'+k,ov);if(!box)return;const show=box.style.display==='none';box.style.display=show?'flex':'none';if(show){const n=$('#anName_'+k,ov);if(n)n.focus();}});
+  $$('[data-anx]',ov).forEach(b=>b.onclick=()=>{const box=$('#anBox_'+b.dataset.anx,ov);if(box){box.style.display='none';}});
+  $$('[data-ansave]',ov).forEach(b=>b.onclick=()=>{
+    const k=b.dataset.ansave,ref=b.dataset.antab;
+    if(!ref||!T[ref])return toast('Unknown master table','bad');
+    if(!can(ref,'a'))return toast('Permission denied — no Add access on '+T[ref].name,'bad');
+    const f=effFields(tab).find(x=>x.k===k);if(!f)return;
+    const name=($('#anName_'+k,ov).value||'').trim();
+    if(!name)return toast('Name required','bad');
+    const nk=x=>String(x==null?'':x).toLowerCase().replace(/\s+/g,'');
+    const dup=tbl(ref).find(r=>nk(r.name)===nk(name));
+    if(dup){ // already exists → just pick it
+      const sel=ov.querySelector('[name="'+k+'"]');
+      if(sel){[...sel.options].forEach(o=>{if(String(o.value)===String(dup.name))sel.value=dup.name;});}
+      toast('Already in '+T[ref].name+' — picked it for you','info');
+      return;
+    }
+    const row={id:uid(ref.slice(0,3)),name:name};
+    if(f.addnewSelK){const sv=$('#anSel_'+k,ov).value;if(sv)row[f.addnewSelK]=sv;}
+    row.createdBy=ME.linkId||ME.u;
+    tbl(ref).unshift(row);
+    audit('ADD',ref,row.id,'quick-created from the '+T[tab].name+' form (inline)');
+    save();
+    const sel=ov.querySelector('[name="'+k+'"]');
+    if(sel){let has=false;[...sel.options].forEach(o=>{if(String(o.value)===name)has=true;});if(!has){const o=document.createElement('option');o.value=name;o.textContent=name;sel.appendChild(o);}sel.value=name;}
+    const nb=$('#anName_'+k,ov);if(nb)nb.value='';
+    const bx=$('#anBox_'+k,ov);if(bx)bx.style.display='none';
+    toast(T[ref].name+' "'+name+'" created ✓ — selected','ok');
+  });
+};
+
 function collectForm(root,tab,orig){
   const fs=effFields(tab);const out={};const errs=[];
   fs.forEach(f=>{
@@ -1501,6 +1591,7 @@ function collectForm(root,tab,orig){
     if(f.k==='aadhaar'&&v!==''&&!/^\d{12}$/.test(v))errs.push('Aadhaar must be exactly 12 digits (0-9)');
     if(f.k==='aadhaar'&&v!==''){const dup=tbl('students').find(x=>String(x.aadhaar||'')===String(v)&&(!orig||x.id!==orig.id))||tbl('staff').find(x=>String(x.aadhaar||'')===String(v)&&(!orig||x.id!==orig.id));if(dup)errs.push('Aadhaar '+v+' is already registered to '+(dup.name||'another record')+' ('+(dup.admNo||dup.empId||'')+') — duplicate Aadhaar is not allowed');}
     if(f.ref&&v!==''){const rr=tbl(f.ref).find(x=>String(x[T[f.ref].key]||x.id)===String(v));if(!rr)errs.push(f.l+': select from the list (type and pick an option)');};
+    if(f.snl&&v!==''&&!tbl('staff').some(s=>String(s.name)===String(v)))errs.push(f.l+': pick a name from the Staff Master list (type and choose an option)');
     out[f.k]=v;
   });
   // numeric / date / email validation before anything is written to the working copy
@@ -1519,6 +1610,9 @@ function defaultId(tab){const k=T[tab].key;return k==='id'?uid(tab.slice(0,3)):'
 
 // ---------- CRUD screen ----------
 const CRSTATE={};
+// Post-save hooks per table: modules register CRUD_HOOKS[tab]=(row,before)=>{…} to run their own
+// cross-module automation right after a save (TC issue → student Inactive + print, Class Teacher → staff.classes sync …).
+const CRUD_HOOKS={};
 
 function crState(tab){if(!CRSTATE[tab])CRSTATE[tab]={q:'',filt:{},page:1,sortK:'',dir:1};return CRSTATE[tab];};
 
@@ -1569,6 +1663,9 @@ function renderCrud(tab,opts){
     let acts='<div class="rowact">';
     if(tab==='students'||tab==='staff')acts+='<button class="act-b" title="360° view + edit" data-act="open360" data-id="'+esc(r.id)+'">👁️</button>';
     if(tab==='feeColl'&&canX)acts+='<button class="act-b" title="Print receipt" data-act="fcPrintGo" data-rec="'+esc(r.recNo)+'">🧾</button>';
+    if(tab==='stuExit'&&r.student&&r.status==='Issued')acts+='<button class="act-b" title="Print TC certificate (A4)" data-act="tcRowPrint" data-id="'+esc(r.id)+'">🎓</button>';
+    if(tab==='stuLeave'&&canE&&r.status==='Pending')acts+='<button class="act-b" title="Approve leave — L is marked on every working day of the range" data-act="stuLeaveSet" data-id="'+esc(r.id)+'" data-st="Approved">✅</button><button class="act-b del" title="Reject leave request" data-act="stuLeaveSet" data-id="'+esc(r.id)+'" data-st="Rejected">✖</button>';
+    if(tab==='stuLeave'&&canE&&r.status==='Approved')acts+='<button class="act-b del" title="Cancel approved leave — the leave days become Absent" data-act="stuLeaveSet" data-id="'+esc(r.id)+'" data-st="Cancelled">↩</button>';
     if(canE)acts+='<button class="act-b" title="Edit" data-act="crudEdit" data-id="'+esc(r.id)+'">✏️</button>';
     if(canD)acts+='<button class="act-b del" title="Delete" data-act="crudDel" data-id="'+esc(r.id)+'">🗑️</button>';
     acts+='</div>';
@@ -1646,7 +1743,7 @@ function stuRollCheck(tab,row,orig){
 ACT.crudAdd=()=>{
   const tab=_crTab;
   if(!can(tab,'a'))return toast('Permission denied — grant Add in the Permission Matrix','bad');
-  openModal({title:'＋ Add — '+T[tab].name,wide:true,body:formHtml(tab,null),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="crudSaveNew">Save record</button>'});
+  openModal({title:'＋ Add — '+T[tab].name,wide:true,body:formHtml(tab,null),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="crudSaveNew">Save record</button>',onMount(ov){wireAddNew(ov,tab);}});
 };
 
 ACT.crudSaveNew=el=>{
@@ -1666,6 +1763,7 @@ ACT.crudSaveNew=el=>{
   audit('ADD',tab,row.id||row[T[tab].key],'new record');
   undoPush('Add '+T[tab].name,{type:'add',tab:tab,id:row.id});
   save();closeModal();toast('Saved ✓'+(T[tab].fields.some(f=>f.auto&&f.k===T[tab].key)?' • ID: '+row[T[tab].key]:''),'ok');rerender();
+  if(CRUD_HOOKS[tab])CRUD_HOOKS[tab](row,null);
   // multi-school rule: every new student's login = Admission No. (both ID and password) — created when the admin saves
   if(tab==='students'&&ME.role==='admin'&&row.admNo&&!DB.users.some(u=>String(u.u).toLowerCase()===String(row.admNo).toLowerCase())){
     save().then(()=>ERP.backend.createUser({role:'student',username:String(row.admNo),password:String(row.admNo),name:row.name||String(row.admNo),linkId:row.id,allowShort:true})
@@ -1678,7 +1776,7 @@ ACT.crudEdit=el=>{
   const tab=_crTab;
   if(!can(tab,'e'))return toast('Permission denied — Edit not granted','bad');
   const r=rowById(el.dataset.id,tab);
-  openModal({title:'✏️ Edit — '+T[tab].name,wide:true,body:formHtml(tab,r),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="crudSaveEdit" data-id="'+esc(r.id)+'">Save changes</button>'});
+  openModal({title:'✏️ Edit — '+T[tab].name,wide:true,body:formHtml(tab,r),footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="crudSaveEdit" data-id="'+esc(r.id)+'">Save changes</button>',onMount(ov){wireAddNew(ov,tab);}});
 };
 
 // Round 25 — inline click-to-edit (students/staff): a small single-field editor, syncs on save
@@ -1693,7 +1791,8 @@ ACT.iceEdit=el=>{
   openModal({title:'✏️ '+esc(f.l)+' — '+esc(r.name||r.title||r[T[tab].key]||''),
     body:fieldHtml(tab,Object.assign({},f,{w2:0}),r[f.k])+
       '<p class="small muted mt8">On save this change syncs across the whole ERP — fees, attendance, transport and reports all read live data.</p>',
-    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="iceSave" data-id="'+esc(r.id)+'" data-k="'+esc(f.k)+'">✅ Save</button>'});
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="iceSave" data-id="'+esc(r.id)+'" data-k="'+esc(f.k)+'">✅ Save</button>',
+    onMount(ov){wireAddNew(ov,tab);}});
 };
 
 // Round 26 — master-link cells (f.linkTo): open the linked master record, e.g. Vehicles → Driver → Staff 360°
@@ -1721,6 +1820,7 @@ ACT.iceSave=el=>{
   Object.assign(r,res.row);
   audit('EDIT',tab,r.id||r[T[tab].key],'inline edit: '+f.l);
   const synced=syncAfterEdit(tab,r,before);
+  if(CRUD_HOOKS[tab])CRUD_HOOKS[tab](r,before); // Round 36 — inline edits run the same cross-module hooks (room↔class, class-teacher sync)
   save();closeModal();toast('Saved ✓'+(synced?' • sync: '+synced.total+' linked rows updated':''),'ok');rerender();
 };
 
@@ -1737,6 +1837,7 @@ ACT.crudSaveEdit=el=>{
   audit('EDIT',tab,r.id||r[T[tab].key],'record updated');
   const synced=syncAfterEdit(tab,r,before);
   save();closeModal();toast('Updated ✓'+(synced?' • sync: '+synced.total+' linked rows':''),'ok');rerender();
+  if(CRUD_HOOKS[tab])CRUD_HOOKS[tab](r,before);
 };
 
 ACT.crudDel=el=>{
@@ -2003,22 +2104,27 @@ function C(id,name,icon,grp,tab,opts){M(id,name,icon,grp,crudScreen(tab,opts||{}
 
 // ---------- default permission matrix per role ----------
 // 3 tiers: EDIT = view+add+edit (+export) • VIEW = read-only (no edit) • everything else HIDDEN (visibility = access)
-const TEACHER_EDIT=['rcCBSE','attStud','leaveReq','marksEntry','hw','subm','lesson','syllabus','resources','libIssue','libLog','resv','tickets','acal','events','comps','bookings','maint','practicals','ptm','ptmSlots','ptmFeed','notices','circulars','msgLog','visitors','gatePass','phoneLog','checkups','vacc','medEvent','medStock','doctorVisits','infirmary','incidents','merits','discCounsel','nepSelf','nepPeer','nepAct','exams','examSched','onlineExams','questions','sched','classes','subjects','reqn','issueDep','items','cwLog','osmEval','asmRes','msRem','lpReview','apprLeave','gateTerm','bcastNew','cocur','cocurGr','oeTopics','labInc','labIssue','canShift','invAdd','assignSubs','clsTeachers','periods','electives','qrLog','bioLog','liveCls','ocEnroll','ocMark','engBday','kbArt','ptmRec','ptmFollow','dueSlips','challans'];
+// TEACHER_ADDONLY — submit-only modules: teachers/class teachers can FILE a request (their own leave,
+// a student's leave) but the decision stays with the Principal / Head (Approve Leave screen + status edit).
+const TEACHER_ADDONLY=['leaveReq'];
 
-const TEACHER_VIEW=['dash','hub','reports','tt','ttMap','ttSub','ttRep','attRep','students','houses','books','feeColl','due','vendors','po','grn','assets','reportCard','admit','gradeScheme','nepComp','hpc','meetings','surveys','surveyQ','surveyR','teacherFB','menu','exams','chat','profile','help','walletTx','messMenu','feeDash','feeAudit','acctDash','income','expense','incHeads','expHeads','bankAccts','studash','acadDash','foDash','leadsDash','leadsBoard','exDash','hrDash','ptmDash','lpDash','lpRep','osmDash','osmRep','osmSess','osmMod','qrRep','asmDash','asm','svyDash','svyMine','scDash','libDash','libCat','libRpt','invDash','invSales','trDash','trLive','hoDash','hoTypes','hoHostels','asDash','asRep','alDash','alCheckin','canRep','canStock','canOutlet','ocDash','ocRep','oc','ocLearn','ocEnroll','ocMark','roomCap','roomUse','bldgs','cctvCams','cctvLog','cctvWall','labBatch','kbCat','platUpd','apps','stuExit','recycle','faceSearch','parents','stuCat','acadSess','examTypes','msUp','datesheet','cbcStrands','cbcAssess','cbcComp','cbcPath','hpcFw','hpcApp','salTpl','apprCyc','apprCrit','depts','desig','workers','leadSet','carryFwd','feeGroups','engDesign','engBday','engFest','engAuto','broadcast','commsW','slides','facilities','testi','webNav','disclosure','webTpl','webDash','landing','idDesign','liveSet','bioDev','bioFace','bioAgent','qrDev','qrAudit','invCat','invPOS','supPay','canTop'];
+const TEACHER_EDIT=['rcCBSE','attStud','stuLeave','marksEntry','hw','subm','lesson','syllabus','resources','libIssue','libLog','resv','tickets','acal','events','comps','bookings','maint','practicals','ptm','ptmSlots','ptmFeed','notices','circulars','msgLog','visitors','gatePass','phoneLog','checkups','vacc','medEvent','medStock','doctorVisits','infirmary','incidents','merits','discCounsel','nepSelf','nepPeer','nepAct','exams','examSched','onlineExams','questions','sched','classes','subjects','reqn','issueDep','items','cwLog','osmEval','asmRes','msRem','lpReview','gateTerm','bcastNew','cocur','cocurGr','oeTopics','labInc','labIssue','canShift','invAdd','assignSubs','clsTeachers','periods','electives','qrLog','bioLog','liveCls','ocEnroll','ocMark','engBday','kbArt','ptmRec','ptmFollow','dueSlips','challans'];
 
-const STUDENT_ALLOW=['dash','hub','tt','hw','subm','attStud','reportCard','exams','examSched','onlineExams','feeColl','due','wallet','walletTx','menu','posLog','notices','circulars','acal','events','resources','libIssue','libLog','checkups','certLog','tickets','chat','profile','help','ptm','studash','ocLearn','oc','kbArt','liveCls','svyMine','libDash','scDash','hpc'];
+const TEACHER_VIEW=['dash','hub','reports','tt','ttMap','ttSub','ttRep','attRep','students','apprLeave','stuLeave','houses','books','feeColl','due','vendors','po','grn','assets','reportCard','admit','gradeScheme','nepComp','hpc','meetings','surveys','surveyQ','surveyR','teacherFB','menu','exams','chat','profile','help','walletTx','messMenu','feeDash','feeAudit','acctDash','income','expense','incHeads','expHeads','bankAccts','studash','acadDash','foDash','leadsDash','leadsBoard','exDash','hrDash','ptmDash','lpDash','lpRep','osmDash','osmRep','osmSess','osmMod','qrRep','asmDash','asm','svyDash','svyMine','scDash','libDash','libCat','libRpt','invDash','invSales','trDash','trLive','hoDash','hoTypes','hoHostels','asDash','asRep','alDash','alCheckin','canRep','canStock','canOutlet','ocDash','ocRep','oc','ocLearn','ocEnroll','ocMark','roomCap','roomUse','roomStock','tcPrint','bldgs','cctvCams','cctvLog','cctvWall','labBatch','kbCat','platUpd','apps','stuExit','recycle','faceSearch','parents','stuCat','acadSess','examTypes','msUp','datesheet','cbcStrands','cbcAssess','cbcComp','cbcPath','hpcFw','hpcApp','salTpl','apprCyc','apprCrit','depts','desig','workers','leadSet','carryFwd','feeGroups','engDesign','engBday','engFest','engAuto','broadcast','commsW','slides','facilities','testi','webNav','disclosure','webTpl','webDash','landing','idDesign','liveSet','bioDev','bioFace','bioAgent','qrDev','qrAudit','invCat','invPOS','supPay','canTop'];
+
+const STUDENT_ALLOW=['dash','hub','tt','hw','subm','attStud','reportCard','exams','examSched','onlineExams','feeColl','due','wallet','walletTx','menu','posLog','notices','circulars','acal','events','resources','libIssue','libLog','checkups','certLog','tickets','chat','profile','help','ptm','studash','ocLearn','oc','kbArt','liveCls','svyMine','libDash','scDash','hpc','stuLeave'];
 
 // Parents (guardians) get the Parent Portal plus their own account pages — never master or finance screens.
 
 function defaultPermFor(role,m){
   if(role==='teacher'){
+    if(TEACHER_ADDONLY.includes(m.id))return {v:1,a:1,e:0,d:0,x:1};
     if(TEACHER_EDIT.includes(m.id))return {v:1,a:1,e:1,d:0,x:1};
     if(TEACHER_VIEW.includes(m.id))return {v:1,a:0,e:0,d:0,x:1};
     return {v:0,a:0,e:0,d:0,x:0};
   }
   if(role==='student'){
-    if(STUDENT_ALLOW.includes(m.id))return {v:1,a:(m.id==='tickets'||m.id==='subm')?1:0,e:0,d:0,x:0};
+    if(STUDENT_ALLOW.includes(m.id))return {v:1,a:(m.id==='tickets'||m.id==='subm'||m.id==='stuLeave')?1:0,e:0,d:0,x:0};
     return {v:0,a:0,e:0,d:0,x:0};
   }
     return {v:1,a:1,e:1,d:1,x:1};
@@ -2080,7 +2186,9 @@ tally:'Tally XML Export — export vouchers for your accountant\u2019s Tally.',
 attStud:'Student Attendance — pick a date and class, mark P-A-L-H per student; holidays and weekly offs come from the calendar automatically.',
 attStaff:'Staff Attendance — same flow for staff; payroll LOP reads this data directly.',
 attRep:'Attendance Reports — month-wise percentages for students and staff, printable and exportable.',
-apprLeave:'Approve Leave — approve or reject staff and student leave requests; approved leaves flow into attendance.',
+apprLeave:'Approve Leave — Staff — requests filed in Staff Leave Requests wait here for the Principal / Head; approving auto-marks L (with the leave type) on every working day in Staff Attendance, cancelling turns those days Absent.',
+stuLeave:'Student Leave Requests — students file a leave, the request reaches the Class Teacher; approving marks L on the attendance register for the working days, cancelling marks Absent.',
+leaveReq:'Staff Leave Requests — staff file their own leave here (a teacher files against their own record); every request goes to the Principal / Head for the decision.',
 /* ---- Academics / Timetable ---- */
 tt:'Timetable — weekly class timetables with auto-generation (no teacher double-booked), manual editing and professional A4 prints.',
 ttSetup:'TT Setup — classes/sections, periods, recess, working days and teacher availability for the timetable engine.',
@@ -2108,6 +2216,12 @@ infirmary:'Infirmary — medicine stock (IN/OUT), dose-wise issue, rest visits a
 faceSearch:'Search by Photo — find a student/staff record from a photo snapshot.',
 photoBooth:'Photos Class-wise — large photo grid per class; capture or upload pictures that then appear everywhere.',
 recycle:'Deleted / Exited Students — exited students are archived here, never silently lost; restore anytime.',
+stuExit:'TC & Exit Records — pick the student from a search list, TC number is auto-generated and unique; issuing a TC turns the student Inactive in the Students Master and opens the A4 certificate print.',
+tcPrint:'TC Certificate (A4) — CBSE-style Transfer Certificate: details auto-fill from the Students Master (name, parents, DOB, class, subjects, attendance), missing data is typed once and saved on the TC record; school name, address, affiliation and logo come from School Settings; the layout is customizable (hide/reword lines).',
+/* ---- Master Data (Class Teacher & Subjects) ---- */
+clsTeachers:'Class Teacher & Subjects — the Class Teacher and subject teachers are picked straight from the Staff Master; saving syncs My Classes / Subjects on the staff record, so attendance scoping, timetable generation and report-card signatures all follow.',
+subTeach:'Subject Teachers — the subject-to-teacher mapping per class, synced with the Staff Master (a teacher\'s Subjects list updates on assign).',
+roomStock:'Room-wise Stock & Assets — rooms link to a class and Assets / Items carry a Room; every room shows its class, the assets kept inside and the stock stored there.',
 /* ---- Front Office ---- */
 gatePass:'Gate Passes — issue entry/exit passes (2-copy print), track returns with in-time.',
 foReport:'FO Reports — day-wise summary of all six front-office registers for any date range.',
@@ -2159,7 +2273,19 @@ attExportStud:['attRep'],
 attRepExport:['attRep'],
 attSaveStaff:['attRep'],
 attSaveStud:['attRep'],
-attWoToggle:['apprLeave','attRep','attStaff','attStud','bioAgent','bioDev','bioFace','bioLog','holidays','leaveReq','leaveTypes','qrAudit','qrDev','qrLog','qrRep'],
+attWoToggle:['apprLeave','attRep','attStaff','attStud','bioAgent','bioDev','bioFace','bioLog','holidays','leaveReq','leaveTypes','qrAudit','qrDev','qrLog','qrRep','stuLeave'],
+baClsAll:['subTeach'],
+baClsNone:['subTeach'],
+baGo:['subTeach'],
+clsCTSave:['clsTeachers'],
+clsSubSave:['clsTeachers'],
+rsAssign:['roomStock'],
+stuLeaveSet:['stuLeave'],
+tcFormSave:['tcPrint'],
+tcFormSet:['tcPrint'],
+tcPrintGo:['tcPrint'],
+tcRowPrint:['stuExit'],
+tcSaveDet:['tcPrint'],
 audClear:['profile'],
 audExport:['profile'],
 bkDownload:['nsfw','profile'],
@@ -2177,6 +2303,7 @@ cpSave:['profile'],
 ctDel:['conc'],
 ctEdit:['conc'],
 ctNew:['conc'],
+ctGen:['certTpl'],
 ctPrint:['idLog'],
 ctSave:['conc'],
 docExport:['trDash'],
@@ -2227,7 +2354,7 @@ infStockIn:['infirmary'],
 infStockInSave:['infirmary'],
 landOpen:['alDash'],
 leadMove:['leadsDash'],
-leaveSet:['qrRep'],
+leaveSet:['apprLeave'],
 lfApply:['fine'],
 lfApplyAll:['fine'],
 lfExempt:['fine'],
@@ -2351,7 +2478,7 @@ const ACT_SELF=new Set(['crudAdd','crudDel','crudDup','crudEdit','crudExport','c
    to change the schema in a later release ADD a new step at the end and raise SCHEMA_VER — never edit an old step.
    New sample rows belong in tools/seed_patch.py, not here. */
 
-const SCHEMA_VER=13;
+const SCHEMA_VER=15;
 
 // Security defaults per role (used when a role is missing from DB.security or a key was added later).
 const SEC_DEFAULTS={
@@ -2487,6 +2614,47 @@ function migrate(){
     tbl('desig').forEach(d=>{if(d&&d.name)desigs.add(String(d.name).trim());});
     tbl('staff').forEach(s=>{if(s&&s.desig)desigs.add(String(s.desig).trim());});
     desigs.forEach(n=>{if(n&&!DB.meta.desigAccess[n]){DB.meta.desigAccess[n]=desigDefaultFor(n);changed=true;}});
+  }
+  // ---- v14: Round 35 — leave approval split (staff → Principal/Head, students → Class Teacher),
+  //      Class Teacher & Subjects sync, TC certificate flow, Room-wise stock & assets.
+  //      Role-permission defaults for the new + re-scoped modules; existing per-user overrides stay.
+  if(from<14){
+    const tp=DB.perms.teacher||{};
+    tp.leaveReq={v:1,a:1,e:0,d:0,x:1};   // staff leave: file your own — the Principal / Head decides
+    tp.apprLeave={v:1,a:0,e:0,d:0,x:1};  // staff leave approval: view for teachers, edit for the Head
+    tp.stuLeave={v:1,a:1,e:1,d:0,x:1};   // the Class Teacher approves their students' leave requests
+    tp.clsTeachers={v:1,a:1,e:1,d:0,x:1};
+    tp.subTeach={v:1,a:0,e:0,d:0,x:0};
+    tp.roomStock={v:1,a:0,e:0,d:0,x:0};
+    tp.tcPrint={v:1,a:1,e:1,d:0,x:1};
+    ensure(DB.perms,'teacher',tp);
+    const sp=DB.perms.student||{};
+    sp.stuLeave={v:1,a:1,e:0,d:0,x:0};   // students file their own leave; the Class Teacher approves
+    ensure(DB.perms,'student',sp);
+    ensure(DB.meta,'tcForm',{title:'TRANSFER CERTIFICATE',note:'',hide:{},labels:{}});
+    changed=true;
+  }
+  // ---- v15 (Round 36): Rooms master is the single source for class rooms. Every legacy free-text
+  // room value on a class row is imported into Rooms & Spaces as a Classroom (idempotent), so the
+  // new Rooms dropdown in Classes & Sections offers every room in use from the first load onward.
+  // Bulk Subject Assign gets the same permissions as Class Teacher & Subjects.
+  if(from<15){
+    if(!Array.isArray(DB.tables.rooms))DB.tables.rooms=[];
+    const norm=x=>String(x||'').toLowerCase().replace(/\s+/g,'');
+    tbl('classes').forEach(c=>{
+      const room=String(c.room||'').trim();
+      if(!room)return;
+      if(!tbl('rooms').some(r=>norm(r.name)===norm(room))){
+        DB.tables.rooms.push({id:uid('rm'),name:room,type:'Classroom',class:c.class,capacity:'',floor:'',resources:''});
+        changed=true;
+      }
+    });
+    const tp=DB.perms.teacher||{};
+    if(!tp.subAssign)tp.subAssign={v:1,a:0,e:0,d:0,x:0}; // read-only: assigning is the admin/head's job (like subTeach)
+    ensure(DB.perms,'teacher',tp);
+    const ap=DB.perms.admin||{};
+    if(ap._all!==true&&!ap.subAssign)ap.subAssign={v:1,a:1,e:1,d:1,x:1};
+    ensure(DB.perms,'admin',ap);
   }
 if(DB.meta._schemaVer!==SCHEMA_VER){DB.meta._schemaVer=SCHEMA_VER;changed=true;}
   return changed;
@@ -2974,9 +3142,9 @@ function scrLanding(){
   ACT.landOpen=()=>printHTML('School Website',html,{bare:1});
 };
 /* modules/assets.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
-   tables owned by other modules are read-only here. @owns: amc, assetAssign, assetAud, assetCat, assetDisp, assets, dep. @reads: (none).
+   tables owned by other modules are read-only here. @owns: amc, assetAssign, assetAud, assetCat, assetDisp, assets, dep. @reads: rooms.
    Handlers are permission-checked by the core/70_actions.js gate. */
-defT('assets','Asset Register',[['code','Code','text',{u:1}],['name','Asset','text',{req:1}],['cat','Category','sel',{o:['Electronics','Furniture','Utility','Vehicle','Building','Other']}],['sn','Serial No','text'],['loc','Location','text'],['value','Value','money'],['buyDate','Purchase Date','date'],['condition','Condition','sel',{o:['New','Good','Needs Repair','Scrap']}]]);
+defT('assets','Asset Register',[['code','Code','text',{u:1}],['name','Asset','text',{req:1}],['cat','Category','sel',{o:['Electronics','Furniture','Utility','Vehicle','Building','Other']}],['sn','Serial No','text'],['room','Room','sel',{o:()=>tbl('rooms').map(r=>r.name),hint:'Pick the room where this asset is kept — it then shows on Room-wise Stock & Assets'}],['loc','Location (free text)','text'],['value','Value','money'],['buyDate','Purchase Date','date'],['condition','Condition','sel',{o:['New','Good','Needs Repair','Scrap']}]]);
 
 defT('assetAssign','Asset Assignments',[['asset','Asset','text'],['to','Assigned To','text'],['loc','Location','text'],['date','Date','date'],['returnBy','Return By','date']]);
 
@@ -3017,11 +3185,13 @@ GD('asRep','Asset Reports','📈','Assets',{kpis:[
   {i:'☑️',c:'#10b981',v:()=>String(tbl('assetAud').length),l:'Audits Done'},
   {i:'♻️',c:'#ef4444',v:()=>fmtMoney(tbl('assetDisp').reduce((a,r)=>a+Number(r.value||0),0)),l:'Disposed Value'}],tables:[{t:'assetAud',l:6},{t:'assetDisp',l:5}]});
 /* modules/attendance.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
-   tables owned by other modules are read-only here. @owns: bioAgent, bioDev, bioFace, bioLog, holidays, leaveReq, leaveTypes, qrAudit, qrDev, qrLog. @reads: att, attStaff, staff, students.
+   tables owned by other modules are read-only here. @owns: bioAgent, bioDev, bioFace, bioLog, holidays, leaveReq, leaveTypes, qrAudit, qrDev, qrLog, stuLeave. @reads: att, attStaff, staff, students.
    Handlers are permission-checked by the core/70_actions.js gate. */
-defT('leaveTypes','Leave Types',[['name','Leave Type','text',{req:1}],['quota','Annual Quota (days)','num'],['paid','Paid?','sel',{o:['Paid','Unpaid']}]]);
+defT('leaveTypes','Leave Type Master',[['name','Leave Type','text',{req:1}],['quota','Annual Quota (days)','num'],['paid','Paid?','sel',{o:['Paid','Unpaid']}]]);
 
-defT('leaveReq','Leave Requests',[['empId','Staff','ref',{ref:'staff'}],['type','Leave Type','sel',{o:()=>tbl('leaveTypes').map(l=>l.name)}],['from','From','date'],['to','To','date'],['days','Days','num'],['reason','Reason','text'],['status','Status','sel',{o:['Pending','Approved','Rejected']}],['appliedOn','Applied On','date']],{ses:true});
+defT('leaveReq','Staff Leave Requests',[['empId','Staff','ref',{ref:'staff'}],['type','Leave Type','sel',{o:()=>tbl('leaveTypes').map(l=>l.name)}],['from','From','date',{req:1}],['to','To','date',{req:1}],['days','Days','num'],['reason','Reason','text'],['status','Status','sel',{o:['Pending','Approved','Rejected','Cancelled'],def:'Pending'}],['appliedOn','Applied On','date',{def:today}],['decidedBy','Decided By','text']],{ses:true,note:'Staff file the request here; it goes to the Principal / Head for approval. Approved days auto-mark L (with the leave type) in Staff Attendance — cancelling turns them Absent'});
+
+defT('stuLeave','Student Leave Requests',[['admNo','Student','ref',{ref:'students',req:1,hint:'Students submitting their own request are filed automatically against their own admission number'}],['class','Class','sel',{o:dy}],['type','Leave Type','sel',{o:()=>tbl('leaveTypes').map(l=>l.name)}],['from','From','date',{req:1}],['to','To','date',{req:1}],['days','Days','num'],['reason','Reason','text'],['status','Status','sel',{o:['Pending','Approved','Rejected','Cancelled'],def:'Pending'}],['appliedOn','Applied On','date',{def:today}],['decidedBy','Decided By','text']],{ses:true,note:'The request goes to the Class Teacher for approval — approved days print L on the attendance register, cancelling turns them Absent'});
 
 defT('holidays','Holidays',[['date','Date','date',{req:1}],['name','Holiday','text',{req:1}],['type','Type','sel',{o:['National','Festival','Vacation','Other']}]]);
 ;
@@ -3030,11 +3200,117 @@ M('attStud','Student Attendance','🙋','Attendance',()=>scrAttStud());
 
 M('attStaff','Staff Attendance','🧑‍🏫','Attendance',()=>scrAttStaff());
 
-C('leaveReq','Leave Requests','🏖️','Attendance','leaveReq');
+C('leaveReq','Staff Leave Requests','🏖️','Payroll & HR','leaveReq');
+
+C('stuLeave','Student Leave Requests','🏖️','Student Info','stuLeave');
 
 C('leaveTypes','Leave Types','📋','Attendance','leaveTypes');
 
 C('holidays','Holidays','🎆','Attendance','holidays');
+
+// ================= ROUND 35 — LEAVE APPROVAL FLOW (two separate sub-modules) =================
+// Staff Leave Requests live in Payroll & HR; Student Leave Requests live in Student Info.
+// A filed request waits for its approver: staff → Principal / Head (Approve Leave),
+// students → the Class Teacher (✅ on the request row). Approving writes L (with the leave
+// type) on every working day of the range; cancelling an approved leave turns those days Absent.
+function leaveWorkdays(from,to){
+  const out=[];let d=String(from||'');const end=String(to||from||'');let guard=0;
+  while(d&&d<=end&&guard++<400){
+    if(dayStatus(d).st==='work')out.push(d);
+    const nd=new Date(d+'T12:00:00');nd.setDate(nd.getDate()+1);
+    d=nd.getFullYear()+'-'+String(nd.getMonth()+1).padStart(2,'0')+'-'+String(nd.getDate()).padStart(2,'0');
+  }
+  return out;
+};
+function attStaffMarkLeave(empId,type,dates,st){
+  const stf=tbl('staff').find(s=>String(s.empId)===String(empId));
+  const emp=stf?stf.empId:empId,name=stf?stf.name:'';
+  let n=0;
+  dates.forEach(date=>{
+    let r=tbl('attStaff').find(a=>String(a.empId)===String(emp)&&String(a.date)===String(date));
+    if(r){if(r.st!==st){r.st=st;r.lv=type;n++;}}
+    else{tbl('attStaff').push({id:uid('sat'),ses:SESS(),empId:emp,name:name,date:date,st:st,lv:type});n++;}
+  });
+  return n;
+};
+function attStudMarkLeave(admNo,type,dates,st){
+  const stu=rowById(admNo,'students');
+  let n=0;
+  dates.forEach(date=>{
+    let r=tbl('att').find(a=>String(a.admNo)===String(admNo)&&String(a.date)===String(date));
+    if(r){if(r.st!==st){r.st=st;r.lv=type;n++;}}
+    else{tbl('att').push({id:uid('at'),ses:SESS(),admNo:admNo,name:stu?stu.name:'',class:stu?stu.class:'',date:date,st:st,lv:type});n++;}
+  });
+  return n;
+};
+CRUD_HOOKS.leaveReq=(row,before)=>{
+  if(ME&&ME.role==='teacher'&&!row.empId)row.empId=ME.linkId; // a teacher filing leave is filed against their own Staff record
+  if((row.from&&row.to)&&(row.days===''||row.days==null)){
+    const dates=leaveWorkdays(row.from,row.to);
+    if(dates.length)row.days=dates.length;
+  }
+  if(!before){ // a new request — tell the approvers
+    const stf=rowById(row.empId,'staff');
+    notify('Staff leave request',(stf?stf.name+' ':'Someone ')+'applied for '+esc(row.type||'leave')+' ('+(row.days||'')+' day'+(Number(row.days)===1?'':'s')+') — approve in Attendance → Approve Leave','Leave','all');
+  }
+};
+CRUD_HOOKS.stuLeave=(row,before)=>{
+  const stu=rowById(row.admNo,'students');
+  if(stu&&!row.class)row.class=stu.class;
+  if((row.from&&row.to)&&(row.days===''||row.days==null)){
+    const dates=leaveWorkdays(row.from,row.to);
+    if(dates.length)row.days=dates.length;
+  }
+  if(!before){
+    notify('Student leave request',(stu?stu.name+' ('+row.class+') ':'A student ')+'applied for '+esc(row.type||'leave')+' — waiting for the Class Teacher','Leave','all');
+  }
+};
+ACT.stuLeaveSet=el=>{
+  if(!can('stuLeave','e'))return toast('Permission denied — the Class Teacher / Head approves student leave requests','bad');
+  const r=rowById(el.dataset.id,'stuLeave');if(!r)return;
+  const st=el.dataset.st;
+  if(r.status==='Pending'&&st==='Approved'){
+    undoPush('Student leave approved (attendance sync)',{type:'rows',tab:'att',rows:JSON.parse(JSON.stringify(tbl('att')))});
+    const n=attStudMarkLeave(r.admNo,r.type,leaveWorkdays(r.from,r.to),'L');
+    r.status='Approved';r.decidedBy=ME.name;
+    audit('EDIT','stuLeave',r.id,'Leave approved — L marked on '+n+' working day(s)');save();
+    toast('Leave approved ✓ — L marked on '+n+' attendance day(s)','ok');
+  }else if(r.status==='Pending'&&st==='Rejected'){
+    r.status='Rejected';r.decidedBy=ME.name;
+    audit('EDIT','stuLeave',r.id,'Leave request rejected');save();
+    toast('Leave request rejected','ok');
+  }else if(r.status==='Approved'&&st==='Cancelled'){
+    undoPush('Student leave cancelled (attendance sync)',{type:'rows',tab:'att',rows:JSON.parse(JSON.stringify(tbl('att')))});
+    const n=attStudMarkLeave(r.admNo,r.type,leaveWorkdays(r.from,r.to),'A');
+    r.status='Cancelled';r.decidedBy=ME.name;
+    audit('EDIT','stuLeave',r.id,'Approved leave cancelled — A marked on '+n+' day(s)');save();
+    toast('Leave cancelled — those days are marked Absent ('+n+')','ok');
+  }else return toast('That action does not apply to this request','warn');
+  rerender();
+};
+ACT.leaveSet=el=>{
+  if(!can('apprLeave','e'))return toast('Permission denied — staff leave is approved by the Principal / Head','bad');
+  const r=rowById(el.dataset.id,'leaveReq');if(!r)return;
+  const st=el.dataset.st;
+  if(r.status==='Pending'&&st==='Approved'){
+    undoPush('Staff leave approved (attendance sync)',{type:'rows',tab:'attStaff',rows:JSON.parse(JSON.stringify(tbl('attStaff')))});
+    const n=attStaffMarkLeave(r.empId,r.type,leaveWorkdays(r.from,r.to),'L');
+    r.status='Approved';r.decidedBy=ME.name;
+    audit('EDIT','leaveReq',r.id,'Leave approved — L marked on '+n+' working day(s) in Staff Attendance');save();
+    toast('Leave approved ✓ — L marked on '+n+' staff attendance day(s)','ok');
+  }else if(r.status==='Pending'&&st==='Rejected'){
+    r.status='Rejected';r.decidedBy=ME.name;
+    audit('EDIT','leaveReq',r.id,'Leave request rejected');save();
+    toast('Leave request rejected','ok');
+  }else if(r.status==='Approved'&&st==='Cancelled'){
+    undoPush('Staff leave cancelled (attendance sync)',{type:'rows',tab:'attStaff',rows:JSON.parse(JSON.stringify(tbl('attStaff')))});
+    const n=attStaffMarkLeave(r.empId,r.type,leaveWorkdays(r.from,r.to),'A');
+    r.status='Cancelled';r.decidedBy=ME.name;
+    audit('EDIT','leaveReq',r.id,'Approved leave cancelled — A marked on '+n+' day(s)');save();
+    toast('Leave cancelled — those days are marked Absent ('+n+')','ok');
+  }else return toast('That action does not apply to this request','warn');
+  scrApprLeave();
+};
 
 
 // ================= ATTENDANCE (Round 14 — calendar-synced, daily P-A-L-H) =================
@@ -3500,7 +3776,7 @@ defT('bioFace','Face Monitoring Logs',[['date','Date','date'],['person','Person'
 
 defT('bioAgent','Agent Logs',[['date','Date','date'],['host','Host PC','text'],['event','Event','text'],['detail','Detail','text']]);
 
-M('apprLeave','Approve Leave','✅','Attendance',()=>scrApprLeave());
+M('apprLeave','Approve Leave — Staff','✅','Attendance',()=>scrApprLeave());
 
 C('qrDev','QR Attendance Devices','🔳','Attendance','qrDev');
 
@@ -3524,16 +3800,19 @@ GD('qrRep','QR Attendance Report','📈','Attendance',{kpis:[
 
 function scrApprLeave(){
   const pend=tbl('leaveReq').filter(l=>l.status==='Pending');
-  $('#main').innerHTML='<div class="page-h"><div><h1>✅ Approve Leave</h1><div class="sub">Staff leave requests — approve / reject (real status update)</div></div></div>'+
-    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Staff</th><th>Type</th><th>From</th><th>To</th><th>Days</th><th style="text-align:right">Action</th></tr></thead><tbody>'+
-    (pend.map(l=>{const st=rowById(l.empId,'staff');return '<tr><td><b>'+esc(st?st.name:l.empId)+'</b></td><td>'+esc(l.type)+'</td><td>'+fmtDate(l.from)+'</td><td>'+fmtDate(l.to)+'</td><td>'+esc(l.days)+'</td><td style="text-align:right"><button class="btn btn-pri btn-sm" data-act="leaveSet" data-id="'+esc(l.id)+'" data-st="Approved">Approve</button> <button class="btn btn-ghost btn-sm del" data-act="leaveSet" data-id="'+esc(l.id)+'" data-st="Rejected">Reject</button></td></tr>';}).join('')||'<tr><td colspan="6"><div class="empty">🎉 No pending leave requests</div></td></tr>')+'</tbody></table></div>';
-};
-
-ACT.leaveSet=el=>{
-  const r=rowById(el.dataset.id,'leaveReq');if(!r)return;
-  undoPush('Leave '+el.dataset.st,JSON.parse(JSON.stringify(DB.tables.leaveReq)));
-  r.status=el.dataset.st;save();audit('EDIT','leaveReq',r.id,'Leave '+el.dataset.st);
-  toast('Leave '+el.dataset.st.toLowerCase(),'ok');scrApprLeave();
+  const decided=tbl('leaveReq').filter(l=>l.status!=='Pending').slice(0,12);
+  const e=can('apprLeave','e');
+  const staffCell=l=>{const st=rowById(l.empId,'staff');return '<b>'+esc(st?st.name:String(l.empId))+'</b><div class="muted" style="font-size:10px">'+esc(st?st.desig||'':'')+(st?' • '+esc(st.empId||''):'')+'</div>';};
+  const daysCell=l=>esc(l.days||leaveWorkdays(l.from,l.to).length);
+  $('#main').innerHTML='<div class="page-h"><div><h1>✅ Approve Leave — Staff</h1><div class="sub">Requests filed in Staff Leave Requests wait here for the Principal / Head. Approving auto-marks <b>L</b> (with the leave type) on every working day in Staff Attendance; cancelling an approved leave turns those days <b>Absent</b>.</div></div>'+
+    (e?'':'<div style="display:flex"><span class="badge b-mut">Approvals are made by the Principal / Head — you have view access</span></div>')+'</div>'+
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Staff</th><th>Type</th><th>From</th><th>To</th><th>Days</th><th>Reason</th><th style="text-align:right">Action</th></tr></thead><tbody>'+
+    pend.map(l=>'<tr><td>'+staffCell(l)+'</td><td>'+esc(l.type)+'</td><td>'+fmtDate(l.from)+'</td><td>'+fmtDate(l.to)+'</td><td>'+daysCell(l)+'</td><td class="small">'+esc((l.reason||'').slice(0,40))+'</td>'+
+      '<td style="text-align:right">'+(e?'<button class="btn btn-pri btn-sm" data-act="leaveSet" data-id="'+esc(l.id)+'" data-st="Approved">✅ Approve</button> <button class="btn btn-ghost btn-sm del" data-act="leaveSet" data-id="'+esc(l.id)+'" data-st="Rejected">✖ Reject</button>':'—')+'</td></tr>').join('')+
+    (pend.length?'':'<tr><td colspan="7"><div class="empty">🎉 No pending staff leave requests — new requests filed in Staff Leave Requests appear here</div></td></tr>')+'</tbody></table></div>'+
+    (decided.length?'<h3 class="mt16">Recent decisions</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Staff</th><th>Type</th><th>From – To</th><th>Status</th><th>By</th><th style="text-align:right">Action</th></tr></thead><tbody>'+
+    decided.map(l=>'<tr><td>'+staffCell(l)+'</td><td>'+esc(l.type)+'</td><td>'+fmtDate(l.from)+' – '+fmtDate(l.to)+'</td><td><span class="badge '+(l.status==='Approved'?'b-ok':l.status==='Cancelled'?'b-bad':'b-mut')+'">'+esc(l.status)+'</span></td><td class="small muted">'+esc(l.decidedBy||'—')+'</td>'+
+      '<td style="text-align:right">'+(e&&l.status==='Approved'?'<button class="btn btn-ghost btn-sm del" data-act="leaveSet" data-id="'+esc(l.id)+'" data-st="Cancelled">↩ Cancel — mark Absent</button>':'—')+'</td></tr>').join('')+'</tbody></table></div>':'');
 };
 /* modules/canteen_and_wallet.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
    tables owned by other modules are read-only here. @owns: canAcc, canLeave, canOutlet, canRef, canSet, canSettle, canShift, canStock, canTop, menu, pos, rechargeReq, wallet. @reads: posLog, staff, students.
@@ -3762,6 +4041,16 @@ function renderCtPrev(){
   const c=certBody($('#ctTpl').value,$('#ctStu').value,$('#ctExtra')?$('#ctExtra').value:'');
   el.innerHTML='<div class="prt-doc"><h2>'+esc(c.sc.name)+'</h2><p class="c muted small">'+esc(c.sc.addr)+' • '+esc(c.sc.phone)+'</p><hr class="hr"><h2>'+esc(c.t.name||'Certificate')+'</h2><p style="line-height:2">'+esc(c.body)+'</p>'+sigBlockHTML('tc',[{label:'Date: '+fmtDate(today()),staff:null}],'Principal')+'</div>'+
   '<div style="text-align:center;margin-top:12px"><button class="btn btn-pri" data-act="ctPrint">🖨️ Print & log it</button></div>';
+};
+
+// Round 37 — the Generate-preview button was a dead click (handler missing): it now refreshes the
+// preview immediately AND wires the Extra line to update it live while typing.
+ACT.ctGen=()=>{
+  if(!can('certs','v'))return toast('Permission denied','bad');
+  renderCtPrev();
+  const ex=$('#ctExtra');
+  if(ex&&!ex._ctWired){ex._ctWired=1;ex.addEventListener('input',renderCtPrev);}
+  toast('Preview updated ✓ — it now refreshes live as you type the extra line too','ok');
 };
 
 ACT.ctPrint=()=>{
@@ -6290,9 +6579,9 @@ GD('hoDash','Hostel Dashboard','🛏️','Hostel',{kpis:[
   {i:'🍜',c:'#f59e0b',v:()=>String(tbl('messMenu').length),l:'Mess Menu Items'},
   {i:'🧾',c:'#ef4444',v:()=>String(tbl('messBill').length),l:'Mess Bills'}],tables:[{t:'hostelAssign',l:6},{t:'messBill',l:5}]});
 /* modules/infra_and_labs.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
-   tables owned by other modules are read-only here. @owns: bldgs, bookings, cctvCams, cctvLog, labBatch, labInc, labIssue, labStock, labsT, maint, practicals, rooms. @reads: classes.
+   tables owned by other modules are read-only here. @owns: bldgs, bookings, cctvCams, cctvLog, labBatch, labInc, labIssue, labStock, labsT, maint, practicals, rooms. @reads: classes, assets, items.
    Handlers are permission-checked by the core/70_actions.js gate. */
-defT('rooms','Rooms & Spaces',[['name','Room','text',{req:1}],['type','Type','sel',{o:['Classroom','Lab','Hall','Library','Office','Store']}],['capacity','Capacity','num'],['floor','Floor','text'],['resources','Resources','text']]);
+defT('rooms','Rooms & Spaces',[['name','Room','text',{req:1}],['type','Type','sel',{o:['Classroom','Lab','Hall','Library','Office','Store']}],['class','Assigned Class','sel',{o:dy,hint:'Link the room to a class — the Room-wise Stock & Assets screen then shows the class together with everything kept in this room'}],['capacity','Capacity','num'],['floor','Floor','text'],['resources','Resources','text']]);
 
 defT('labsT','Labs',[['name','Lab','text',{req:1}],['incharge','In-charge','text'],['capacity','Capacity','num'],['equip','Equipment Items','num']]);
 
@@ -6359,6 +6648,55 @@ GD('roomUse','Room Usage','📊','Infra & Labs',{kpis:[
   {i:'✅',c:'#10b981',v:()=>String(tbl('bookings').filter(b=>b.status==='Approved').length),l:'Approved'},
   {i:'⏳',c:'#f59e0b',v:()=>String(tbl('bookings').filter(b=>b.status==='Pending').length),l:'Pending'},
   {i:'🏆',c:'#0ea5e9',v:()=>{const c={};tbl('bookings').forEach(b=>{c[b.room]=(c[b.room]||0)+1;});const top=Object.entries(c).sort((a,b)=>b[1]-a[1])[0];return top?top[0]:'—';},l:'Most Used Room'}],tables:[{t:'bookings',l:8}]});
+
+// ================= ROUND 35 — ROOM ↔ INVENTORY LINK =================
+// Rooms link to a class (Rooms & Spaces → Assigned Class) and Assets / Items carry a Room,
+// so every room shows the class it hosts together with the stock and assets kept inside it.
+M('roomStock','Room-wise Stock & Assets','📦','Infra & Labs',()=>scrRoomStock());
+
+let RSTATE={room:''};
+function scrRoomStock(){
+  const rooms=tbl('rooms');
+  const room=RSTATE.room&&rooms.some(r=>r.name===RSTATE.room)?RSTATE.room:(rooms[0]?rooms[0].name:'');
+  RSTATE.room=room;
+  const r=rooms.find(x=>x.name===room);
+  if(room)bcPush('📍 '+room);
+  const cls=r?r.class:'';
+  const clsStu=cls?tbl('students').filter(s=>s.class===cls&&s.status==='Active').length:0;
+  const assets=tbl('assets').filter(a=>String(a.room||'')===room||(String(a.loc||'')===room&&!a.room));
+  const items=tbl('items').filter(i=>String(i.room||'')===room);
+  const assetVal=assets.reduce((a,x)=>a+Number(x.value||0),0);
+  const canE=can('roomStock','e')&&can('rooms','e');
+  $('#main').innerHTML='<div class="page-h"><div><h1>📦 Room-wise Stock & Assets</h1><div class="sub">Every room with its assigned class and everything kept inside — assets from the Asset Register and stock from Items &amp; Stock. Set Asset / Item rooms in their masters.</div></div></div>'+
+    '<div class="chipbar">'+(rooms.map(x=>'<div class="chip'+(x.name===room?' on':'')+'" data-rsroom="'+esc(x.name)+'">'+esc(x.name)+(x.class?' 🏫':'')+'</div>').join('')||'<span class="muted small">No rooms yet — add them in Rooms &amp; Spaces</span>')+'</div>'+
+    (r?'<div class="card mt12"><div class="card-bd"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">'+
+      '<div><h3 style="margin:0">🚪 '+esc(r.name)+'</h3><div class="muted small">'+esc(r.type||'Room')+(r.floor?' • Floor '+esc(r.floor):'')+' • Capacity '+(r.capacity||'—')+(r.resources?' • '+esc(r.resources):'')+'</div></div>'+
+      '<div style="flex:1"></div>'+
+      '<div class="f" style="margin:0"><label>Assigned class</label><select id="rsCls"'+(canE?'':' disabled')+'><option value="">— none —</option>'+dy().map(c=>'<option'+(cls===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></div>'+
+      (canE?'<button class="btn btn-pri btn-sm" data-act="rsAssign" data-room="'+esc(r.name)+'">💾 Assign</button>':'')+
+      '</div>'+
+      (cls?'<p class="small muted mt8">🏫 Hosts <b>'+esc(cls)+'</b> — '+clsStu+' active student'+(clsStu===1?'':'s')+' • the timetable of '+esc(cls)+' runs here</p>':'')+
+      '</div></div>'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:14px">'+
+      '<div class="card"><h3>🧰 Assets in this room ('+assets.length+')</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Asset</th><th>Category</th><th>Condition</th><th class="num">Value</th></tr></thead><tbody>'+
+        (assets.map(a=>'<tr><td><b>'+esc(a.name)+'</b><div class="muted" style="font-size:10px">'+esc(a.code||'')+(a.sn?' • SN '+esc(a.sn):'')+'</div></td><td>'+esc(a.cat||'—')+'</td><td>'+esc(a.condition||'—')+'</td><td class="num">'+(a.value?fmtMoney(a.value):'—')+'</td></tr>').join('')||'<tr><td colspan="4"><div class="empty">No assets — set a Room on assets in the Asset Register</div></td></tr>')+
+        '</tbody></table></div><p class="small muted" style="padding:0 12px 10px">Total asset value: <b>'+fmtMoney(assetVal)+'</b></p></div>'+
+      '<div class="card"><h3>📦 Stock in this room ('+items.length+')</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Item</th><th>Category</th><th class="num">Qty</th><th class="num">Unit Price</th></tr></thead><tbody>'+
+        (items.map(i=>'<tr><td><b>'+esc(i.name)+'</b><div class="muted" style="font-size:10px">'+esc(i.code||'')+'</div></td><td>'+esc(i.cat||'—')+'</td><td class="num">'+esc(i.qty===''?'—':i.qty)+'</td><td class="num">'+(i.price?fmtMoney(i.price):'—')+'</td></tr>').join('')||'<tr><td colspan="4"><div class="empty">No stock — set a Room on items in Items &amp; Stock</div></td></tr>')+
+        '</tbody></table></div></div>'+
+    '</div>':'<div class="empty">Pick a room above</div>');
+  $$('[data-rsroom]').forEach(ch=>ch.addEventListener('click',()=>{RSTATE.room=ch.dataset.rsroom;scrRoomStock();}));
+};
+ACT.rsAssign=el=>{
+  if(!can('rooms','e'))return toast('Permission denied — no edit access on Rooms & Spaces','bad');
+  const r=tbl('rooms').find(x=>x.name===el.dataset.room);if(!r)return;
+  const v=$('#rsCls')?$('#rsCls').value:'';
+  const before=r.class;
+  r.class=v;
+  audit('EDIT','rooms',r.name,'Assigned class '+(before||'(none)')+' → '+(v||'(none)')+' (Room-wise Stock & Assets)');
+  save();scrRoomStock();
+  toast('Class assigned to '+esc(r.name)+' ✓','ok');
+};
 /* modules/integrations.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
    tables owned by other modules are read-only here. @owns: integr, social, tgBot. @reads: (none).
    Handlers are permission-checked by the core/70_actions.js gate. */
@@ -6374,9 +6712,9 @@ C('tgBot','Telegram Bot','📨','Integrations','tgBot');
 
 C('social','Social Media','🔗','Integrations','social');
 /* modules/inventory_and_purchase.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
-   tables owned by other modules are read-only here. @owns: grn, invAdd, invCat, invPOS, issueDep, items, po, reqn, supPay, vendors. @reads: (none).
+   tables owned by other modules are read-only here. @owns: grn, invAdd, invCat, invPOS, issueDep, items, po, reqn, supPay, vendors. @reads: rooms.
    Handlers are permission-checked by the core/70_actions.js gate. */
-defT('items','Items & Stock',[['code','Code','text',{u:1}],['name','Item','text',{req:1}],['cat','Category','sel',{o:['Stationery','Furniture','Electronics','Sports','Cleaning','Canteen','Other']}],['unit','Unit','text'],['qty','Qty in Stock','num'],['reorder','Reorder Level','num'],['price','Unit Price','money'],['vendor','Vendor','text']]);
+defT('items','Items & Stock',[['code','Code','text',{u:1}],['name','Item','text',{req:1}],['cat','Category','sel',{o:['Stationery','Furniture','Electronics','Sports','Cleaning','Canteen','Other']}],['unit','Unit','text'],['qty','Qty in Stock','num'],['reorder','Reorder Level','num'],['price','Unit Price','money'],['vendor','Vendor','text'],['room','Room','sel',{o:()=>tbl('rooms').map(r=>r.name),hint:'Stock kept in a room — pick it here so Room-wise Stock & Assets shows it'}]]);
 
 defT('vendors','Vendors',[['name','Vendor','text',{req:1}],['contact','Contact Person','text'],['phone','Phone','tel'],['gstin','GSTIN','text'],['address','Address','txt']]);
 
@@ -6714,7 +7052,7 @@ ACT.libRptCsv=()=>{
   exportRows('Issue_Return_Register_'+d.label.replace(/[^A-Za-z0-9]+/g,'_'),null,rows);
 };
 /* modules/master_data.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
-   tables owned by other modules are read-only here. @owns: acadSess, classes, depts, desig, houses, parents, staff, stuCat, students, subjects, workers. @reads: feePlans, routes.
+   tables owned by other modules are read-only here. @owns: acadSess, classes, depts, desig, houses, parents, staff, stuCat, students, subjects, subTeach, workers. @reads: feePlans, routes.
    Handlers are permission-checked by the core/70_actions.js gate. */
 defT('students','Students Master',[
   ['admNo','Adm No','text',{req:1,u:1,auto:'stu',hint:'Auto-generated unique ID — the next number is assigned automatically after saving a new student. You can also set it manually.'}],
@@ -6754,13 +7092,250 @@ defT('staff','Staff Master',[
 ],{key:'empId',title:'name',note:'Central staff record — payroll, attendance & leaves all read from here'});
 
 
-defT('classes','Classes & Sections',[['class','Class','text',{req:1,u:1}],['teacher','Class Teacher','text'],['room','Room','text'],['strength','Strength','num']]);
+// Round 36 — Room options come from the Rooms & Spaces master (Infra & Labs): Classrooms first, then labs/halls/offices,
+// then any legacy free-text room value still on a class row (so old data always stays visible and pickable).
+function roomOpts(){
+  const master=tbl('rooms').map(r=>String(r.name||'')).filter(Boolean);
+  const norm=x=>String(x||'').toLowerCase().replace(/\s+/g,'');
+  const legacy=[...new Set(tbl('classes').map(c=>String(c.room||'').trim()).filter(Boolean))].filter(r=>!master.some(m=>norm(m)===norm(r)));
+  const rank=n=>{const r=tbl('rooms').find(x=>String(x.name)===n);return r&&r.type==='Classroom'?0:1;};
+  return master.slice().sort((a,b)=>rank(a)-rank(b)||String(a).localeCompare(String(b),undefined,{numeric:true})).concat(legacy.sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true})));
+};
+
+defT('classes','Classes & Sections',[['class','Class','text',{req:1,u:1}],['teacher','Class Teacher','text',{snl:1,hint:'The list comes from the Staff Master — type and pick a teacher. Saving also updates that teacher\'s "My Classes".'}],['room','Room','sel',{o:roomOpts,addnew:'New Room',addnewTab:'rooms',addnewPh:'Room name (e.g. R-204)',addnewSel:{l:'Type (optional)',o:['Classroom','Lab','Hall','Library','Office','Store']},addnewSelK:'type',linkTo:'rooms',hint:'Pick from Rooms & Spaces (Infra & Labs) — or press ＋ New Room to create one right here. The room links to this class everywhere: timetable, teacher timetable, prints and Room-wise Stock.'}],['strength','Strength','num']]);
+
+defT('subTeach','Subject Teachers',[['class','Class','sel',{o:dy,req:1}],['subject','Subject','text',{req:1,dl:()=>subMasterNames(),hint:'Suggestions come from the Subjects master — the ⚡ Bulk Assign screen keeps every class in step'}],['teacher','Teacher','text',{snl:1,hint:'Pick from the Staff Master — saved teachers are suggested by the timetable generator'}]]);
+
+// Round 36 — every subject name defined on any class (+ legacy subject-teacher rows) as one sorted list
+function subMasterNames(){
+  return [...new Set([].concat(
+    tbl('subjects').map(s=>String(s.subject||'')).filter(Boolean),
+    tbl('subTeach').map(s=>String(s.subject||'')).filter(Boolean)
+  ))].sort((a,b)=>String(a).localeCompare(String(b)));
+};
 
 defT('subjects','Subjects',[['class','Class','sel',{o:dy,req:1}],['subject','Subject','text',{req:1}],['code','Code','text'],['maxMarks','Max Marks (Total MM)','num'],['pracMax','Practical Max (0 = no practical)','num']]);
 
 defT('houses','Houses',[['name','House','text',{req:1}],['points','House Points','num']]);
 
 C('students','Students Master','🎓','Master Data','students');
+
+M('clsTeachers','Class Teacher & Subjects','👩‍🏫','Master Data',()=>scrClsTeachers());
+
+// Round 36 — one screen: Subject → Classes (tick) → Teacher → Assign; writes subjects master + subTeach + staff sync
+M('subAssign','Bulk Subject Assign','⚡','Master Data',()=>scrSubAssign());
+
+C('subTeach','Subject Teachers','🔗','Master Data','subTeach');
+
+// ================= ROUND 35/36 — CLASS TEACHER & ROOM LINK (single source: Staff Master / Rooms & Spaces) =================
+// The Class Teacher picker searches the Staff Master. Saving a Class Teacher syncs the teacher's
+// "My Classes" list on the Staff Master — attendance scoping, timetable sections and the
+// report-card signature all read that same list, so every module stays in step.
+// Round 36: the Room is now a link to Rooms & Spaces (1:1) — saving a room moves the link everywhere:
+// the room's "Assigned Class" updates, the previous holder class and room are cleared, so no room is
+// double-booked and Room-wise Stock & Assets always agrees with Classes & Sections.
+CRUD_HOOKS.classes=(row,before)=>{
+  const b=before||{};
+  // ---- room↔class two-way sync ----
+  const room=String(row.room||'').trim(),oldRoom=String(b.room||'').trim();
+  if(room!==oldRoom){
+    if(room){
+      tbl('classes').forEach(c=>{if(c.class!==row.class&&String(c.room||'').trim()===room){c.room='';audit('SYNC','classes',c.class,'room '+room+' is now with '+row.class+' — link cleared');}});
+      tbl('rooms').forEach(r=>{
+        const nm=String(r.name||'');
+        if(nm===room){if(r.class&&r.class!==row.class)audit('SYNC','rooms',r.name,'assigned class '+r.class+' → '+row.class);r.class=row.class;}
+        else if(r.class===row.class){r.class='';audit('SYNC','rooms',r.name,'no longer marked as the room of '+row.class);}
+      });
+    }
+    if(oldRoom){const or=tbl('rooms').find(r=>String(r.name||'')===oldRoom);if(or&&or.class===row.class){or.class='';audit('SYNC','rooms',or.name,'unlinked from '+row.class+' (class moved to '+(room||'—')+')');}}
+    save();
+  }
+  // ---- class teacher sync ----
+  const t=String(row.teacher||'');const old=String(b.teacher||'');
+  if(t===old)return;
+  const cls=row.class;
+  if(t){
+    const nt=tbl('staff').find(s=>String(s.name)===String(t));
+    if(nt){
+      const parts=String(nt.classes||'').split(',').map(x=>x.trim()).filter(Boolean);
+      if(!parts.includes(cls)){parts.push(cls);nt.classes=parts.join(', ');audit('SYNC','staff',nt.empId,'Class Teacher of '+cls+' — "My Classes" now: '+nt.classes);}
+    }else setTimeout(()=>toast('Teacher "'+esc(t)+'" is not in the Staff Master — pick from the list so the sync can run','warn'),300);
+  }
+  if(old&&old!==t){
+    const ot=tbl('staff').find(s=>String(s.name)===String(old));
+    if(ot){const parts=String(ot.classes||'').split(',').map(x=>x.trim()).filter(Boolean).filter(c=>c!==cls);ot.classes=parts.join(', ');audit('SYNC','staff',ot.empId,'no longer Class Teacher of '+cls+' — "My Classes" now: '+(ot.classes||'—'));}
+  }
+  save();
+};
+
+// Round 36 — the reverse direction: assigning a class in Rooms & Spaces updates Classes & Sections too (1:1)
+CRUD_HOOKS.rooms=(row,before)=>{
+  const b=before||{};
+  const nm=String(row.name||'');
+  const cls=String(row.class||''),oldCls=String(b.class||'');
+  if(cls===oldCls)return;
+  if(cls){
+    tbl('classes').forEach(c=>{
+      if(c.class===cls){if(String(c.room||'')!==nm){c.room=nm;audit('SYNC','classes',cls,'room set to '+nm+' (from Rooms & Spaces)');}}
+      else if(String(c.room||'')===nm){c.room='';audit('SYNC','classes',c.class,'room '+nm+' is now with '+cls+' — link cleared');}
+    });
+  }
+  if(oldCls){const oc=tbl('classes').find(c=>c.class===oldCls);if(oc&&String(oc.room||'')===nm){oc.room='';audit('SYNC','classes',oldCls,'room '+nm+' unlinked (assigned class removed in Rooms & Spaces)');}}
+  save();
+};
+
+let CTSTATE={cls:''};
+function scrClsTeachers(){
+  const cls=CTSTATE.cls||dy()[0]||'';
+  CTSTATE.cls=cls;
+  if(cls)bcPush('👩‍🏫 '+cls);
+  const crow=tbl('classes').find(x=>x.class===cls)||{};
+  const subs=tbl('subjects').filter(x=>x.class===cls);
+  const dl='<datalist id="ctStaffDl">'+tbl('staff').filter(s=>s.status==='Active').map(s=>'<option value="'+esc(s.name)+'">'+esc((s.desig||'')+(s.empId?' • '+s.empId:''))+'</option>').join('')+'</datalist>';
+  $('#main').innerHTML='<div class="page-h"><div><h1>👩‍🏫 Class Teacher & Subjects</h1><div class="sub">Class Teacher and subject teachers picked straight from the Staff Master — saving syncs My Classes / Subjects on the staff record, so attendance, timetable and report cards all stay in step</div></div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('subTeach','e')?'<button class="btn btn-ghost" data-nav="subAssign">⚡ Bulk assign (Subject → Classes → Teacher)</button>':'')+'</div></div>'+
+    '<div class="chipbar">'+dy().map(c=>'<div class="chip'+(c===cls?' on':'')+'" data-ctcls="'+esc(c)+'">'+esc(c)+'</div>').join('')+'</div>'+dl+
+    '<div class="card mt12"><h3>🏫 Class Teacher — '+esc(cls)+' ('+tbl('students').filter(s=>s.class===cls&&s.status==='Active').length+' active students)'+(crow.room?' <span class="chip" style="display:inline-flex;padding:3px 10px;margin-left:6px">📍 '+esc(crow.room)+'</span>':'')+'</h3>'+
+    '<div class="frm" style="grid-template-columns:1fr auto;align-items:end"><div class="f"><label>Class Teacher (search the Staff Master)</label><input id="ctCT" list="ctStaffDl" placeholder="type to search teachers…" value="'+esc(crow.teacher||'')+'"'+(can('clsTeachers','e')?'':' disabled')+'></div>'+
+    (can('clsTeachers','e')?'<div class="f"><button class="btn btn-pri" data-act="clsCTSave" data-cls="'+esc(cls)+'">💾 Save Class Teacher</button></div>':'')+'</div></div>'+
+    '<div class="card mt12"><h3>📚 Subject teachers — '+esc(cls)+'</h3>'+
+    (subs.length?'<div class="frm" style="grid-template-columns:1fr 1fr">'+subs.map((sub,si)=>{
+      const cur=(tbl('subTeach').find(x=>x.class===cls&&x.subject===sub.subject)||{}).teacher||'';
+      return '<div class="f"><label>'+esc(sub.subject)+(sub.code?' ('+esc(sub.code)+')':'')+'</label><input id="ctS_'+si+'" data-sub="'+esc(sub.subject)+'" list="ctStaffDl" placeholder="type to search…" value="'+esc(cur)+'"'+(can('clsTeachers','e')?'':' disabled')+'></div>';
+    }).join('')+(can('clsTeachers','e')?'<div class="f" style="grid-column:1/-1"><button class="btn btn-pri" data-act="clsSubSave" data-cls="'+esc(cls)+'">💾 Save subject teachers</button><span class="small muted ml8">Empty = no teacher assigned. Assigning a subject also adds it to that teacher\'s Subjects on the Staff Master.</span></div>':'')+
+    '</div>':'<div class="empty">No subjects defined for this class yet — add them in Subjects above</div>')+'</div>';
+  $$('[data-ctcls]').forEach(ch=>ch.addEventListener('click',()=>{CTSTATE.cls=ch.dataset.ctcls;scrClsTeachers();}));
+};
+ACT.clsCTSave=el=>{
+  if(!can('clsTeachers','e'))return toast('Permission denied','bad');
+  const cls=el.dataset.cls;const row=tbl('classes').find(x=>x.class===cls);if(!row)return;
+  const name=($('#ctCT').value||'').trim();
+  if(name&&!tbl('staff').some(s=>String(s.name)===String(name)))return toast('Pick a teacher from the Staff Master list (type and choose)','bad');
+  const before=Object.assign({},row);
+  row.teacher=name;
+  audit('EDIT','classes',cls,'Class Teacher set to '+(name||'—')+' (Class Teacher & Subjects)');
+  save();CRUD_HOOKS.classes(row,before);
+  scrClsTeachers();toast('Class Teacher saved ✓ — synced to the Staff Master','ok');
+};
+ACT.clsSubSave=el=>{
+  if(!can('clsTeachers','e'))return toast('Permission denied','bad');
+  const cls=el.dataset.cls;
+  let bad=null,saved=0;
+  $$('#main [data-sub]').forEach(inp=>{
+    const sub=inp.dataset.sub;const name=inp.value.trim();
+    if(name&&!tbl('staff').some(s=>String(s.name)===String(name))){bad=bad||sub;return;}
+    let r=tbl('subTeach').find(x=>x.class===cls&&x.subject===sub);
+    if(name){
+      if(r)r.teacher=name;else tbl('subTeach').push({id:uid('sbt'),class:cls,subject:sub,teacher:name});
+      const t=tbl('staff').find(s=>String(s.name)===String(name));
+      if(t){const parts=String(t.subjects||'').split(',').map(x=>x.trim()).filter(Boolean);if(!parts.includes(sub)){parts.push(sub);t.subjects=parts.join(', ');audit('SYNC','staff',t.empId,'teaches '+sub+' ('+cls+') — Subjects now: '+t.subjects);}}
+      saved++;
+    }else if(r){tbl('subTeach').splice(tbl('subTeach').indexOf(r),1);}
+  });
+  if(bad)return toast('Teacher name for "'+esc(bad)+'" is not in the Staff Master — pick from the list','bad');
+  audit('EDIT','subTeach',cls,'Subject teachers updated ('+saved+' assigned) — synced to Staff Master');
+  save();scrClsTeachers();toast('Subject teachers saved ✓ — synced to the Staff Master','ok');
+};
+
+// ================= ROUND 36 — BULK SUBJECT ASSIGNMENT (Subject → Classes → Teacher) =================
+// One screen for the classic task: pick a SUBJECT, tick every CLASS it applies to, pick the TEACHER,
+// press Assign. It writes the same single sources the rest of the ERP reads — the Subjects master
+// (the subject is added to any chosen class that does not have it yet), the Subject Teachers list
+// (subTeach) and the Staff Master (teacher's Subjects + My Classes) — so Class Teacher & Subjects,
+// the timetable generator and every teacher-scoped view stay in step automatically.
+let BASTATE={sub:'',cls:{}};
+function scrSubAssign(){
+  if(!can('subTeach','v')){$('#main').innerHTML='<div class="empty"><div class="e-ic">🔒</div><b>Not available for your role</b></div>';return;}
+  if(BASTATE.sub)bcPush('⚡ '+BASTATE.sub);
+  const canE=can('subTeach','e');
+  const clsList=dy().slice().sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true}));
+  const selN=clsList.filter(c=>BASTATE.cls[c]).length;
+  const sub=BASTATE.sub;
+  const dl='<datalist id="baSubDl">'+subMasterNames().map(s=>'<option value="'+esc(s)+'"></option>').join('')+'</datalist>'+
+    '<datalist id="baStaffDl">'+tbl('staff').filter(s=>s.status==='Active').map(s=>'<option value="'+esc(s.name)+'">'+esc((s.desig||'')+(s.empId?' • '+s.empId:''))+'</option>').join('')+'</datalist>';
+  $('#main').innerHTML='<div class="page-h"><div><h1>⚡ Bulk Subject Assign</h1><div class="sub">Pick a subject → tick the classes → pick the teacher → Assign. The Subjects master, the Subject Teachers list and the Staff Master all sync in one click</div></div>'+
+    (canE?'<button class="btn btn-ghost" data-nav="clsTeachers">👩‍🏫 Class-wise screen</button>':'')+'</div>'+dl+
+    '<div class="card"><h3>1️⃣ Subject</h3>'+
+    '<div class="frm" style="grid-template-columns:1fr 1fr"><div class="f"><label>Subject (type to search the Subjects master — a new name is allowed and gets added to every chosen class)</label><input id="baSub" list="baSubDl" placeholder="e.g. Mathematics" value="'+esc(sub)+'"'+(canE?'':' disabled')+'></div>'+
+    '<div class="f"><label>Found on classes</label><div style="padding:8px 0" id="baSubCnt" class="small muted">'+subMasterCount(sub)+'</div></div></div></div>'+
+    '<div class="card mt12"><h3>2️⃣ Classes <span class="muted small">— tick every class this subject+teacher applies to</span></h3>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">'+(canE?'<button class="btn btn-ghost btn-sm" data-act="baClsAll">✅ Select all</button><button class="btn btn-ghost btn-sm" data-act="baClsNone">⬜ Clear</button><span class="small muted" id="baClsCnt">'+selN+' selected</span>':'')+'</div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">'+clsList.map(c=>{
+      const cur=(tbl('subTeach').find(x=>x.class===c&&String(x.subject)===sub)||{}).teacher||'';
+      return '<label class="chip" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;padding:6px 12px"><input type="checkbox" class="baCk" data-cls="'+esc(c)+'"'+(BASTATE.cls[c]?' checked':'')+(canE?'':' disabled')+' style="margin:0"> <b>'+esc(c)+'</b>'+(cur?'<span class="small muted">· '+esc(cur)+'</span>':'')+'</label>';
+    }).join('')+'</div></div>'+
+    '<div class="card mt12"><h3>3️⃣ Teacher</h3>'+
+    '<div class="frm" style="grid-template-columns:1fr auto;align-items:end"><div class="f"><label>Teacher (search the Staff Master)</label><input id="baTeach" list="baStaffDl" placeholder="type to search teachers…"'+(canE?'':' disabled')+'></div>'+
+    (canE?'<div class="f"><button class="btn btn-pri" data-act="baGo">🔗 Assign to '+selN+' class'+(selN===1?'':'es')+'</button></div>':'')+'</div>'+
+    '<p class="hint">Assigning syncs three places at once: the <b>Subjects master</b> (missing subject rows are created per class, codes/marks copied from an existing class), the <b>Subject Teachers</b> list, and the teacher\'s <b>Subjects + My Classes</b> on the Staff Master. Replacing a teacher on a class cleanly updates the previous teacher\'s "My Classes" too.</p></div>'+
+    '<div class="card mt12"><h3>📋 Current map — '+esc(sub||'(type a subject above)')+'</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Class</th><th>Subject in master</th><th>Current teacher</th><th>Room</th></tr></thead><tbody>'+
+    clsList.map(c=>{
+      const hasSub=tbl('subjects').some(x=>x.class===c&&String(x.subject)===sub);
+      const t=(tbl('subTeach').find(x=>x.class===c&&String(x.subject)===sub)||{}).teacher||'';
+      const rm=(tbl('classes').find(x=>x.class===c)||{}).room||'';
+      return '<tr><td><b>'+esc(c)+'</b></td><td>'+(hasSub?'<span style="color:var(--ok)">✓ defined</span>':'<span class="muted">will be added</span>')+'</td><td>'+(t?esc(t):'<span class="muted">— not assigned —</span>')+'</td><td>'+(rm?esc(rm):'<span class="muted">—</span>')+'</td></tr>';
+    }).join('')+'</tbody></table></div></div>';
+  $$('.baCk').forEach(ck=>ck.addEventListener('change',()=>{BASTATE.cls[ck.dataset.cls]=ck.checked;const n=$$('.baCk').filter(x=>x.checked).length;const bt=$('[data-act="baGo"]');const cn=$('#baClsCnt');if(cn)cn.textContent=n+' selected';if(bt)bt.textContent='🔗 Assign to '+n+' class'+(n===1?'':'es');}));
+  const si=$('#baSub');
+  if(si)si.addEventListener('input',()=>{BASTATE.sub=si.value.trim();if(BASTATE.sub)bcPush('⚡ '+BASTATE.sub);const m=$$('#main .card');if(m.length>=4){const sc=m[3];const s2=si.value.trim();const tb=sc.querySelector('tbody');if(tb)tb.innerHTML=clsList.map(c=>{
+    const hasSub=tbl('subjects').some(x=>x.class===c&&String(x.subject)===s2);
+    const t=(tbl('subTeach').find(x=>x.class===c&&String(x.subject)===s2)||{}).teacher||'';
+    const rm=(tbl('classes').find(x=>x.class===c)||{}).room||'';
+    return '<tr><td><b>'+esc(c)+'</b></td><td>'+(hasSub?'<span style="color:var(--ok)">✓ defined</span>':'<span class="muted">will be added</span>')+'</td><td>'+(t?esc(t):'<span class="muted">— not assigned —</span>')+'</td><td>'+(rm?esc(rm):'<span class="muted">—</span>')+'</td></tr>';
+  }).join('');const hc=sc.querySelector('h3');if(hc)hc.innerHTML='📋 Current map — '+esc(s2||'(type a subject above)');const sb=$('#baSubCnt');if(sb)sb.innerHTML=subMasterCount(s2);
+  // refresh the per-class chips (current teacher shown next to the tickbox)
+  $$('.baCk').forEach(ck=>{const c=ck.dataset.cls;const cur=(tbl('subTeach').find(x=>x.class===c&&String(x.subject)===s2)||{}).teacher||'';const lb=ck.closest('.chip');if(lb){const sp=lb.querySelector('span.small');if(sp)sp.textContent=cur?('· '+cur):'';else if(cur){const s=document.createElement('span');s.className='small muted';s.textContent='· '+cur;lb.appendChild(s);}}});
+  }
+});
+};
+function subMasterCount(sub){
+  if(!sub)return '<span class="muted">—</span>';
+  const n=tbl('subjects').filter(x=>String(x.subject)===sub).length;
+  return n?(n+' of '+tbl('classes').length+' classes have this subject in the Subjects master'):'<span style="color:#b45309">Not on any class yet — it will be added to every chosen class</span>';
+};
+ACT.baClsAll=()=>{if(!can('subTeach','e'))return toast('Permission denied','bad');$$('.baCk').forEach(c=>{c.checked=true;BASTATE.cls[c.dataset.cls]=true;});const n=$$('.baCk').length;const cn=$('#baClsCnt');if(cn)cn.textContent=n+' selected';const bt=$('[data-act="baGo"]');if(bt)bt.textContent='🔗 Assign to '+n+' classes';};
+ACT.baClsNone=()=>{if(!can('subTeach','e'))return toast('Permission denied','bad');$$('.baCk').forEach(c=>{c.checked=false;});BASTATE.cls={};const cn=$('#baClsCnt');if(cn)cn.textContent='0 selected';const bt=$('[data-act="baGo"]');if(bt)bt.textContent='🔗 Assign to 0 classes';};
+ACT.baGo=()=>{
+  if(!can('subTeach','e'))return toast('Permission denied','bad');
+  const sub=($('#baSub').value||'').trim();
+  if(!sub)return toast('Step 1 — type or pick a Subject first','bad');
+  const cls=Object.keys(BASTATE.cls).filter(k=>BASTATE.cls[k]);
+  if(!cls.length)return toast('Step 2 — tick at least one class','bad');
+  const teacher=($('#baTeach').value||'').trim();
+  if(!teacher)return toast('Step 3 — pick the teacher (type and choose from the Staff Master)','bad');
+  const st=tbl('staff').find(s=>String(s.name)===String(teacher)&&s.status==='Active');
+  if(!st)return toast('Pick a teacher from the Staff Master list (type and choose)','bad');
+  const tmpl=tbl('subjects').find(x=>String(x.subject)===sub&&(x.code||x.maxMarks));
+  let subsAdded=0,rowsAdded=0,rowsUpdated=0;
+  cls.forEach(c=>{
+    // 1) Subjects master — every chosen class gets the subject (code/marks copied from an existing class)
+    let sr=tbl('subjects').find(x=>x.class===c&&String(x.subject)===sub);
+    if(!sr){sr={id:uid('sub'),class:c,subject:sub,code:tmpl?tmpl.code||'':'',maxMarks:tmpl?(tmpl.maxMarks||100):100,pracMax:tmpl?(tmpl.pracMax||0):0,group:tmpl?(tmpl.group||'Core'):'Core'};tbl('subjects').push(sr);subsAdded++;}
+    // 2) Subject Teachers row — replacing a teacher cleans the previous teacher's "My Classes"
+    let tr=tbl('subTeach').find(x=>x.class===c&&String(x.subject)===sub);
+    const oldT=tr?String(tr.teacher||''):'';
+    if(tr){if(oldT!==teacher){tr.teacher=teacher;rowsUpdated++;}}
+    else{tr={id:uid('sbt'),class:c,subject:sub,teacher:teacher};tbl('subTeach').push(tr);rowsAdded++;}
+    if(oldT&&oldT!==teacher){
+      const ot=tbl('staff').find(s=>String(s.name)===String(oldT));
+      const stillTeaches=tbl('subTeach').some(x=>x!==tr&&x.class===c&&String(x.teacher)===String(oldT));
+      const clsRow=tbl('classes').find(cc=>cc.class===c);
+      const isClsT=clsRow&&String(clsRow.teacher||'')===String(oldT);
+      if(ot&&!stillTeaches&&!isClsT){const parts=String(ot.classes||'').split(',').map(x=>x.trim()).filter(Boolean).filter(x=>x!==c);ot.classes=parts.join(', ');audit('SYNC','staff',ot.empId,'replaced as '+sub+' teacher of '+c+' — "My Classes" now: '+(ot.classes||'—'));}
+    }
+    // 3) Staff Master — teacher's Subjects + My Classes
+    const parts=String(st.subjects||'').split(',').map(x=>x.trim()).filter(Boolean);
+    if(!parts.includes(sub)){parts.push(sub);st.subjects=parts.join(', ');}
+    const cl2=String(st.classes||'').split(',').map(x=>x.trim()).filter(Boolean);
+    if(!cl2.includes(c)){cl2.push(c);st.classes=cl2.sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true})).join(', ');}
+  });
+  audit('EDIT','subTeach',sub,'bulk assign: '+teacher+' → '+cls.length+' class(es) — '+rowsAdded+' new, '+rowsUpdated+' updated, '+subsAdded+' subject rows added to class masters');
+  save();
+  BASTATE.cls={};
+  BASTATE.sub=sub;
+  scrSubAssign();
+  toast('✓ '+teacher+' now teaches '+sub+' in '+cls.length+' class'+(cls.length===1?'':'es')+' — Subjects master, Subject Teachers & Staff Master synced','ok');
+};
 
 // all route stops as one flat list (for the Bus Stop dropdown)
 function allStops(){const o=[];tbl('routes').forEach(r=>String(r.stops||'').split(',').forEach(s=>{s=s.trim();if(s&&!o.includes(s))o.push(s);}));return o;}
@@ -7539,11 +8114,39 @@ ACT.schSync=async el=>{
   catch(e){toast(e.message,'bad');}
 };
 /* modules/student_info.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
-   tables owned by other modules are read-only here. @owns: stuExit. @reads: students.
+   tables owned by other modules are read-only here. @owns: stuExit. @reads: students, att, subjects, classes.
    Handlers are permission-checked by the core/70_actions.js gate. */
-defT('stuExit','TC & Exit Records',[['student','Student','text',{req:1}],['class','Class','sel',{o:dy}],['tcNo','TC No','text'],['date','Exit Date','date'],['reason','Reason','text'],['leavingTo','Leaving To','text'],['status','Status','sel',{o:['Applied','Issued','Cancelled']}]],{ses:true});
+defT('stuExit','TC & Exit Records',[
+  ['student','Student','ref',{ref:'students',req:1,hint:'Type the admission number or name and pick from the list — it searches the Students Master for you'}],
+  ['class','Class','sel',{o:dy}],
+  ['tcNo','TC No','text',{u:1,def:()=>nextNo('TC'),hint:'Auto-generated unique number — the next free TC number is filled for you (duplicates are blocked)'}],
+  ['date','Exit Date','date',{def:today}],
+  ['reason','Reason','text'],
+  ['leavingTo','Leaving To','text'],
+  ['status','Status','sel',{o:['Applied','Issued','Cancelled'],def:'Applied'}]
+],{ses:true,note:'Pick the student from the search list → set status Issued: the student turns Inactive in the Students Master and the A4 TC certificate print opens automatically'});
 
 C('stuExit','TC & Exit Records','🚪','Student Info','stuExit');
+
+M('tcPrint','TC Certificate (A4)','🎓','Student Info',()=>scrTcPrint());
+
+// ================= ROUND 35 — TC ISSUE FLOW =================
+// After a TC row is saved with status Issued: the linked student turns Inactive in the
+// Students Master (with audit) and the TC certificate print page opens pre-filled.
+CRUD_HOOKS.stuExit=(row,before)=>{
+  const alreadyIssued=!!(before&&before.status==='Issued');
+  if(row.status!=='Issued')return;
+  const stu=rowById(row.student,'students');
+  if(stu&&stu.status==='Active'){
+    stu.status='Inactive';stu.exitDate=row.date||today();
+    audit('EDIT','students',stu.admNo,'TC '+row.tcNo+' issued — status Active → Inactive (left the school)');
+    save();
+  }
+  if(!alreadyIssued){
+    TCSEL={adm:String(row.student||''),tcId:String(row.id||'')};
+    setTimeout(()=>{nav('tcPrint');toast('TC '+esc(row.tcNo||'')+' issued — the student is now Inactive. Print the certificate below ✓','ok');},250);
+  }
+};
 
 M('faceSearch','Search by Photo','📷','Student Info',()=>scrFaceSearch());
 
@@ -7628,6 +8231,171 @@ ACT.pbClear=el=>{
   const r=kind==='staff'?rowById(id,'staff'):rowById(id,'students');if(!r)return;
   delete r.photo;audit('EDIT',kind==='staff'?'staff':'students',r.name||r.admNo||r.empId,'photo removed');
   save();closeModal();rerender();toast('Photo removed','ok');
+};
+
+// ================= ROUND 35 — TC CERTIFICATE (CBSE-style A4) =================
+// Details auto-fill from the Students Master (name, parents, DOB, class, subjects, attendance);
+// anything the school does not track is typed in the form once and saved on the TC record.
+// School name, address, phone, affiliation and logo come live from School Settings.
+const TC_ORD=['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth','Eleventh','Twelfth','Thirteenth','Fourteenth','Fifteenth','Sixteenth','Seventeenth','Eighteenth','Nineteenth','Twentieth','Twenty First','Twenty Second','Twenty Third','Twenty Fourth','Twenty Fifth','Twenty Sixth','Twenty Seventh','Twenty Eighth','Twenty Ninth','Thirtieth','Thirty First'];
+const TC_FIELDS=[
+  ['name','Name of Pupil'],
+  ['mother',"Mother's Name"],
+  ['father',"Father's / Guardian's Name"],
+  ['nationality','Nationality'],
+  ['caste','Whether the candidate belongs to Schedule Caste / Schedule Tribe / OBC'],
+  ['dobAdm','Date of first admission in the school with class'],
+  ['dobFig','Date of birth (in figures)'],
+  ['dobWords','Date of birth (in words)'],
+  ['lastClass','Class in which the pupil last studied'],
+  ['lastExam','School / Board Annual Examination last taken with result'],
+  ['failed','Whether failed, if so once / twice in the same class'],
+  ['subjects','Subjects studied'],
+  ['promotion','Whether qualified for promotion to the higher class — if so, to which class'],
+  ['duesMonth','Month up to which the pupil has paid school dues'],
+  ['concession','Any fee concession availed — if so, the nature of such concession'],
+  ['workingDays','Total No. of working days in the academic session'],
+  ['presentDays','Total No. of working days the pupil was present'],
+  ['ncc','Whether NCC Cadet / Boy Scout / Girl Guide'],
+  ['games','Games played or extracurricular activities in which the pupil usually took part'],
+  ['conduct','General Conduct'],
+  ['dateApp','Date of application for certificate'],
+  ['dateIssue','Date of issue of certificate'],
+  ['reason','Reasons for leaving the school']
+];
+let TCSEL={adm:'',tcId:''};
+function tcCfg(){if(!DB.meta.tcForm)DB.meta.tcForm={title:'TRANSFER CERTIFICATE',note:'',hide:{},labels:{}};return DB.meta.tcForm;};
+function tcNumWords(n){
+  n=Math.floor(Number(n)||0);if(n<0||n>99999)return String(n);
+  const ones=['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+  const tens=['','Ten','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+  const w=x=>{if(x===0)return '';if(x<20)return ones[x];if(x<100)return x%10?tens[Math.floor(x/10)]+' '+ones[x%10]:tens[Math.floor(x/10)];if(x<1000)return ones[Math.floor(x/100)]+' Hundred'+(x%100?' '+w(x%100):'');return ones[Math.floor(x/1000)]+' Thousand'+(x%1000?' '+w(x%1000):'');};
+  return w(n);
+};
+function tcDateWords(d){const p=String(d||'').split('-').map(Number);if(p.length<3||!p[0]||isNaN(p[0]))return '';return (TC_ORD[p[2]-1]||String(p[2]))+' '+(MONS[p[1]-1]||'')+' '+tcNumWords(p[0]);};
+function tcRowFor(adm){return tbl('stuExit').filter(r=>String(r.student)===String(adm)&&r.status==='Issued').sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))[0];};
+function tcDefaults(stu,tcRow){
+  const now=new Date();
+  const saved=tcRow&&tcRow.tcData?tcRow.tcData:null;
+  const d={
+    name:stu.name||'',mother:stu.mother||'',father:stu.father||'',nationality:'Indian',
+    caste:stu.category||'NA',dobAdm:fmtDate(stu.admissionDate),dobFig:fmtDate(stu.dob),dobWords:tcDateWords(stu.dob),
+    lastClass:stu.class||'',lastExam:'',failed:'NA',
+    subjects:tbl('subjects').filter(x=>x.class===stu.class).map(x=>x.subject).filter(Boolean).slice(0,6).join(', '),
+    promotion:'',duesMonth:MONS[now.getMonth()]+' '+now.getFullYear(),concession:'NA',
+    workingDays:'',presentDays:String(tbl('att').filter(a=>String(a.admNo)===String(stu.admNo)&&a.st==='P').length||''),
+    ncc:'NA',games:'NA',conduct:'GOOD',
+    dateApp:fmtDate(today()),dateIssue:fmtDate(today()),
+    reason:(tcRow&&tcRow.reason)||''
+  };
+  return saved?Object.assign(d,saved):d;
+};
+const TC_PRINT_CSS='@page{size:A4;margin:10mm 12mm}body{margin:0}.tc-doc{font-family:Georgia,Times New Roman,serif;color:#111}'+
+  '.tc-h{display:flex;gap:14px;align-items:center;border-bottom:2.5px solid #111;padding-bottom:8px}.tc-lg{width:62px;height:62px;flex:0 0 62px;object-fit:contain}'+
+  '.tc-lgm{display:flex;align-items:center;justify-content:center;border-radius:50%;background:#1e293b;color:#fff;font-weight:800;font-size:26px}'+
+  '.tc-h .nm{font-size:22px;font-weight:800;letter-spacing:.4px;line-height:1.15}.tc-h .ad{font-size:10.5px;color:#333;margin-top:2px}'+
+  '.tc-t{text-align:center;font-size:15px;font-weight:800;letter-spacing:2.5px;text-decoration:underline;margin:10px 0 8px}'+
+  '.tc-doc table{width:100%;border-collapse:collapse}.tc-doc td{border:none;padding:3.4px 5px;font-size:10.4px;vertical-align:bottom;line-height:1.4}'+
+  '.tc-doc td.n{width:20px;text-align:right;font-weight:700;white-space:nowrap}.tc-doc td.l{width:40%}.tc-doc td.v{border-bottom:1px dotted #666;min-width:130px;font-weight:600}'+
+  '.tc-doc tr.sub td{padding-top:0}.tc-doc tr.sub td.l{padding-left:24px;font-size:9.8px}'+
+  '.tc-note{font-size:9.5px;color:#444;margin-top:10px}.tc-sn{font-size:9px;color:#777;margin-top:6px;text-align:center}';
+function tcDocHTML(v,tcRow){
+  const cfg=tcCfg();const sc=DB.meta.school||{};
+  const logo=sc.logoImg?'<img class="tc-lg" src="'+esc(sc.logoImg)+'" alt="">':(sc.logo?'<div class="tc-lg tc-lgm">'+esc(sc.logo)+'</div>':'');
+  const addr=[sc.addr,sc.pin].filter(Boolean).join(' - ');
+  const lines=[addr+(sc.phone?' • Ph: '+esc(sc.phone):''),sc.affNo?'Affiliation No. '+esc(sc.affNo):'',sc.board?'(Affiliated to '+esc(sc.board)+')':''].filter(Boolean).join('<br>');
+  let n=0,rows='';
+  TC_FIELDS.forEach(([k,l])=>{
+    if(cfg.hide[k])return;
+    if(k==='dobWords'&&!cfg.hide.dobFig)return; // already printed as the indented "(in words)" line under the figures item
+    n++;
+    const lab=cfg.labels[k]||l;
+    const val=esc(v[k]==null?'':v[k])||'&nbsp;';
+    rows+='<tr><td class="n">'+n+'.</td><td class="l">'+esc(lab)+'</td><td class="v">'+val+'</td></tr>';
+    if(k==='dobFig'&&!cfg.hide.dobWords)rows+='<tr class="sub"><td class="n"></td><td class="l">(in words)</td><td class="v">'+(esc(v.dobWords||'')||'&nbsp;')+'</td></tr>';
+  });
+  const sig=sigBlockHTML('tc',[{label:'Date: '+(v.dateIssue||''),staff:null}],'Principal');
+  return '<div class="tc-doc"><div class="tc-h">'+logo+'<div style="flex:1"><div class="nm">'+esc(sc.name||'School')+'</div><div class="ad">'+lines+'</div></div>'+
+    (tcRow?'<div style="text-align:right;font-size:10px">TC No.<br><b>'+esc(tcRow.tcNo||'')+'</b></div>':'')+'</div>'+
+    '<div class="tc-t">'+esc(cfg.title||'TRANSFER CERTIFICATE')+'</div>'+
+    '<table>'+rows+'</table>'+
+    (cfg.note?'<div class="tc-note">'+esc(cfg.note)+'</div>':'')+
+    (sig||'')+'<div class="tc-sn">Sr. No. '+esc(tcRow?(tcRow.tcNo||''):'—')+' • '+esc(sc.name||'')+'</div></div>';
+};
+function tcVals(){const out={};TC_FIELDS.forEach(([k])=>{const el=document.getElementById('tcF_'+k);out[k]=el?el.value.trim():'';});return out;};
+function tcRenderPrev(){const el=$('#tcPrev');if(!el)return;el.innerHTML='<div class="prt-doc">'+tcDocHTML(tcVals(),tcRowFor(TCSEL.adm))+'</div>';};
+function scrTcPrint(){
+  const cfg=tcCfg();
+  const stu=TCSEL.adm?rowById(TCSEL.adm,'students'):null;
+  const tcRow=stu?tcRowFor(stu.admNo):null;
+  const vals=stu?tcDefaults(stu,tcRow):null;
+  $('#main').innerHTML='<div class="page-h"><div><h1>🎓 TC Certificate (A4)</h1><div class="sub">Details auto-fill from the Students Master — missing data is typed once below and saved on the TC record • school name, address &amp; logo come from School Settings</div></div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" data-act="tcFormSet">⚙️ Customize layout</button></div></div>'+
+    '<div class="card"><div class="card-bd"><div class="frm" style="grid-template-columns:1fr 1fr"><div class="f"><label>Student — search by name / admission no</label>'+
+    '<input id="tcStu" list="tcStuDl" placeholder="type a name or admission number…" value="'+esc(TCSEL.adm)+'" autocomplete="off"><datalist id="tcStuDl">'+
+    tbl('students').map(s=>'<option value="'+esc(s.admNo)+'">'+esc(s.name+' — '+s.admNo+(s.class?' ('+s.class+')':''))+'</option>').join('')+'</datalist>'+
+    '<p class="hint">Issued TC'+(tcRow?': <b>'+esc(tcRow.tcNo||'')+'</b> • '+esc(fmtDate(tcRow.date))+(tcRow.tcData?' • saved details loaded':' — details not saved yet'):' — none yet (issue one in TC &amp; Exit Records)')+'</p></div></div>'+
+    (stu?'<div id="tcFormWrap"><div class="frm" style="grid-template-columns:repeat(2,1fr)">'+TC_FIELDS.map(([k,l])=>{
+      if(cfg.hide[k])return '';
+      const lab=cfg.labels[k]||l;
+      return '<div class="f"><label>'+esc(lab)+'</label><input id="tcF_'+k+'" value="'+esc(vals[k]==null?'':vals[k])+'"></div>';
+    }).join('')+'</div></div>':'<div class="empty">Pick a student — everything the school tracks fills in automatically</div>')+
+    '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">'+
+    (stu?'<button class="btn btn-pri" data-act="tcPrintGo">🖨️ Print A4</button><button class="btn btn-ghost" data-act="tcSaveDet">💾 Save details on the TC record</button>':'')+'</div></div></div>'+
+    (stu?'<div id="tcPrev" class="mt16"></div>':'');
+  const stuInp=$('#tcStu');
+  stuInp.addEventListener('change',()=>{
+    const v=stuInp.value.trim();
+    const hit=tbl('students').find(s=>String(s.admNo)===v)||tbl('students').find(s=>String(s.name).toLowerCase()===v.toLowerCase());
+    if(!hit)return toast('Pick a student from the list','warn');
+    TCSEL={adm:String(hit.admNo),tcId:''};scrTcPrint();
+  });
+  if(stu){
+    $('#tcFormWrap').addEventListener('input',tcRenderPrev);
+    tcRenderPrev();
+  }
+};
+ACT.tcRowPrint=el=>{
+  const r=rowById(el.dataset.id,'stuExit');if(!r)return toast('TC record not found','bad');
+  TCSEL={adm:String(r.student||''),tcId:String(r.id||'')};nav('tcPrint');
+};
+ACT.tcPrintGo=()=>{
+  const stu=rowById(TCSEL.adm,'students');if(!stu)return toast('Pick a student first','bad');
+  const tcRow=tcRowFor(stu.admNo);
+  const vals=tcVals();
+  if(tcRow){tcRow.tcData=vals;audit('EDIT','stuExit',tcRow.tcNo||tcRow.id,'TC certificate details saved on the record (A4 print)');save();}
+  printHTML('Transfer Certificate'+(tcRow?' — '+tcRow.tcNo:''),tcDocHTML(vals,tcRow),{bare:1,css:TC_PRINT_CSS});
+  toast('TC sent to print (A4) ✓','ok');
+};
+ACT.tcSaveDet=()=>{
+  const stu=rowById(TCSEL.adm,'students');const tcRow=stu?tcRowFor(stu.admNo):null;
+  if(!tcRow)return toast('No issued TC record for this student yet — issue one in TC & Exit Records first','warn');
+  tcRow.tcData=tcVals();audit('EDIT','stuExit',tcRow.tcNo||tcRow.id,'TC certificate details saved on the record');
+  save();tcRenderPrev();toast('Details saved on TC '+esc(tcRow.tcNo||'')+' ✓ — reprints will match','ok');
+};
+ACT.tcFormSet=()=>{
+  const cfg=tcCfg();
+  openModal({title:'⚙️ Customize TC layout',wide:true,
+    body:'<div class="frm" style="grid-template-columns:1fr 1fr"><div class="f"><label>Certificate title</label><input id="tcCfgTitle" value="'+esc(cfg.title||'TRANSFER CERTIFICATE')+'"></div>'+
+    '<div class="f"><label>Footer note (optional — printed above the signatures)</label><input id="tcCfgNote" value="'+esc(cfg.note||'')+'"></div></div>'+
+    '<p class="small muted mt8">Untick a line to hide it, or reword the printed label. Values still come from the print form.</p>'+
+    '<div class="frm" style="grid-template-columns:36px 1fr 1fr;align-items:end">'+TC_FIELDS.map(([k,l])=>
+      '<div style="text-align:center"><input type="checkbox" id="tcCfgOn_'+k+'"'+(cfg.hide[k]?'':' checked')+' style="margin:0"></div>'+
+      '<label style="font-size:11px;padding:6px 0">'+esc(l)+'</label>'+
+      '<input id="tcCfgLbl_'+k+'" value="'+esc(cfg.labels[k]||l)+'" placeholder="printed label">').join('')+'</div>',
+    footer:'<button class="btn btn-ghost" data-x>Cancel</button><button class="btn btn-pri" data-act="tcFormSave">💾 Save layout</button>'});
+};
+ACT.tcFormSave=()=>{
+  const cfg=tcCfg();
+  cfg.title=($('#tcCfgTitle').value||'TRANSFER CERTIFICATE').trim();
+  cfg.note=$('#tcCfgNote').value.trim();
+  TC_FIELDS.forEach(([k,l])=>{
+    if($('#tcCfgOn_'+k).checked)delete cfg.hide[k];else cfg.hide[k]=1;
+    const lb=$('#tcCfgLbl_'+k).value.trim();
+    if(lb&&lb!==l)cfg.labels[k]=lb;else delete cfg.labels[k];
+  });
+  audit('EDIT','stuExit','','TC certificate layout customized');
+  save();closeModal();rerender();toast('TC layout saved ✓','ok');
 };
 /* modules/support.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
    tables owned by other modules are read-only here. @owns: kbArt, kbCat, platUpd, tickets. @reads: att, books, exams, hw, libIssue, notices, payroll, routes, staff, students.
@@ -8826,13 +9594,19 @@ function ttSubForToday(sec,d,p){
 function ttRenderGrid(){
   const cfg=ttCfg();
   const wrap=$('#ttWrap');if(!wrap)return;
+  // Round 37 — the deep breadcrumb segment follows the view you are in (class-wise / teacher-wise),
+  // rebuilt live even though only the grid re-renders (bcPush schedules the crumbs bar rebuild)
+  if(TT_G.view==='cls'&&TT_G.sel)bcPush('🏫 Class-wise — '+TT_G.sel);
+  else if(TT_G.view==='teach'&&TT_G.tsel)bcPush('👨‍🏫 Teacher-wise — '+TT_G.tsel);
   if(TT_G.view==='cls'){
     const sec=TT_G.sel;
     if(!sec){wrap.innerHTML='<div class="empty"><div class="e-ic">🗓️</div><b>No sections yet</b><p class="small">This module is standalone — add sections in the ⚙️ TT Setup tab (Classes &amp; Sections card). No other module is needed.</p></div>';return;}
     const secRow=ttSecRow(sec)||{};
     const rows={};
     tbl('timetable').forEach(r=>{if(r.ses&&r.ses!==SESS())return;if(r.class===sec)rows[r.day+'|'+r.per]=r;});
-    $('#ttStatus').innerHTML='🧑‍🏫 <b>Class Teacher:</b> '+esc(secRow.clsT||'— set it in TT Mapping')+' • '+cfg.perDay+' periods/day • '+ttWorkingDays(cfg).map(d=>ttDayName(d)).join(', ')+' • '+(cfg.assembly?'Assembly '+cfg.assembly+'m • ':'')+'Breaks: '+((cfg.breaks||[]).map(b=>'after P'+b.after+' ('+b.dur+'m)').join(', ')||'none');
+    // Round 36 — the class's linked Room (Master Data → Classes & Sections) shows right on the grid
+    const clsRoom36=(tbl('classes').find(c=>c.class===sec)||{}).room||'';
+    $('#ttStatus').innerHTML='📍 <b>Room:</b> '+(clsRoom36?esc(clsRoom36):'<span class="muted">— link a room in Master Data → Classes &amp; Sections</span>')+' • 🧑‍🏫 <b>Class Teacher:</b> '+esc(secRow.clsT||'— set it in TT Mapping')+' • '+cfg.perDay+' periods/day • '+ttWorkingDays(cfg).map(d=>ttDayName(d)).join(', ')+' • '+(cfg.assembly?'Assembly '+cfg.assembly+'m • ':'')+'Breaks: '+((cfg.breaks||[]).map(b=>'after P'+b.after+' ('+b.dur+'m)').join(', ')||'none');
     wrap.innerHTML=ttGridTable('',(d,p)=>{
       const r=rows[d+'|'+p];
       const sub=r?ttSubForToday(sec,d,p):null;
@@ -8856,7 +9630,9 @@ function ttRenderGrid(){
       const r=rows[d+'|'+p];
       if(!r)return '<div class="tt-cell"><span class="muted">Free</span></div>';
       const sub=ttSubForToday(r.class,d,p);
-      return '<div class="tt-cell"><b>'+esc(r.class)+'</b><span>'+esc(r.subject==='RECESS'?'':r.subject)+(sub?' <i style="color:#b45309">(Sub)</i>':'')+'</span></div>';
+      // Round 36 — the room of the class being taught shows in every teacher cell
+      const rRoom=(tbl('classes').find(c=>c.class===r.class)||{}).room||'';
+      return '<div class="tt-cell"><b>'+esc(r.class)+'</b><span>'+esc(r.subject==='RECESS'?'':r.subject)+(sub?' <i style="color:#b45309">(Sub)</i>':'')+'</span>'+(rRoom?'<span class="muted" style="font-size:10.5px">📍 '+esc(rRoom)+'</span>':'')+'</div>';
     },cfg,false);
     $('#ttLegend').innerHTML='';
   }
@@ -8968,12 +9744,13 @@ ACT.ttExportAll=()=>{
 function ttPrintTable(sec,cfg,paper){
   // HORIZONTAL print (AAONE style): Day column + period columns + RECESS columns
   const ct=(ttSecRow(sec)||{}).clsT||'';
+  const room36=(tbl('classes').find(c=>c.class===sec)||{}).room||''; // Round 36 — room prints on every section timetable
   const rows={};tbl('timetable').forEach(r=>{if(r.ses&&r.ses!==SESS())return;if(r.class===sec)rows[r.day+'|'+r.per]=r;});
   const pts=ttPeriodTimes(cfg);
   const days=ttWorkingDays(cfg);
   let h='<div style="page-break-after:always;font-size:'+(paper==='A5'?'10px':'12.5px')+'">';
   h+='<h2 style="margin:0;text-align:center">'+esc(DB.meta.school.name)+'</h2>';
-  h+='<p style="text-align:center;margin:2px 0 10px">Time Table — <b>'+esc(sec)+'</b> • Session '+SESS()+' • Class Teacher: '+esc(ct||'—')+'</p>';
+  h+='<p style="text-align:center;margin:2px 0 10px">Time Table — <b>'+esc(sec)+'</b> • Session '+SESS()+' • Class Teacher: '+esc(ct||'—')+' • Room: <b>'+esc(room36||'—')+'</b></p>';
   h+='<table border="1" cellpadding="5" style="border-collapse:collapse;width:100%;text-align:center"><tr><th style="width:88px">Day</th>';
   pts.forEach(pt=>{
     h+='<th>P'+pt.p+'<br><small>'+pt.t0+'–'+pt.t1+'</small></th>';
