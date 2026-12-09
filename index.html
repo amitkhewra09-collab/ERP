@@ -338,6 +338,52 @@ a[data-act="iceEdit"]:hover{background:var(--pri-soft);outline:2px dashed #c7d2f
 .subtabs .stb:hover{border-color:var(--pri2);color:var(--pri)}
 .subtabs .stb.on{background:var(--pri);border-color:var(--pri);color:#fff}
 /* Round 37 — breadcrumbs: the clickable path above every screen (Home › Group › Module › deep view) */
+/* Round 38 — sidebar group caps with icon + count, and the searchable ERP-map group cards */
+.side-cap{display:flex;align-items:center;gap:6px}
+.side-cap .side-cnt{margin-left:auto;font-size:10px;font-weight:800;background:rgba(255,255,255,.12);border-radius:10px;padding:1px 7px;color:#c8d2e0}
+.hub-search{display:flex;align-items:center;gap:10px;margin:2px 0 14px}
+.hub-search input{flex:1;max-width:520px;padding:11px 16px;border-radius:12px;border:1.5px solid var(--line);background:#fff;font-size:13.5px;outline:none;transition:.15s}
+.hub-search input:focus{border-color:var(--pri2);box-shadow:0 0 0 3px rgba(79,70,229,.09)}
+.hub-find{font-size:12.5px;font-weight:700;color:var(--pri);white-space:nowrap}
+.hub-grp{margin:0 0 18px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.hub-cap{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;color:var(--ink);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
+.hub-cap .hub-gi{font-size:15px}
+.hub-cap .hub-cnt{margin-left:auto;font-size:11px;font-weight:800;color:var(--pri);background:#eef2ff;border-radius:10px;padding:2px 9px}
+@media(max-width:640px){.hub-grp{padding:12px 12px 12px}}
+/* ---------- Round 39 design polish — cleaner, richer, more attractive (additive) ---------- */
+:root{--r:14px;--sh:0 1px 2px rgba(16,24,40,.06),0 4px 12px rgba(16,24,40,.06);--sh2:0 12px 40px rgba(16,24,40,.18);--pri3:#818cf8}
+body{background:linear-gradient(180deg,#f7f8fd,#f1f3fa) fixed!important}
+::selection{background:rgba(99,102,241,.22)}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#cdd3e1;border-radius:8px;border:2px solid transparent;background-clip:content-box}::-webkit-scrollbar-thumb:hover{background:#b3bbd0;background-clip:content-box}::-webkit-scrollbar-track{background:transparent}
+:focus-visible{outline:2.5px solid var(--pri2);outline-offset:2px;border-radius:6px}
+.card{transition:box-shadow .18s ease,transform .18s ease}
+.card:hover{box-shadow:var(--sh2)}
+.tile{transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease}
+.tile:hover{transform:translateY(-3px);box-shadow:var(--sh2);border-color:var(--pri3)}
+.tile:active{transform:translateY(-1px) scale(.985)}
+.side-link{transition:background .14s ease,padding-left .14s ease,color .14s ease;border-radius:9px;margin:1px 8px;padding:8px 12px}
+.side-link:hover{background:rgba(99,102,241,.14);padding-left:15px}
+.side-link.on{background:linear-gradient(90deg,var(--pri),var(--pri2));box-shadow:0 4px 14px rgba(79,70,229,.35)}
+.side-cap{letter-spacing:.7px}
+.btn{transition:transform .12s ease,box-shadow .16s ease,background .16s ease;border-radius:10px}
+.btn:active{transform:scale(.97)}
+.btn-pri{background:linear-gradient(135deg,var(--pri),var(--pri2));box-shadow:0 3px 10px rgba(79,70,229,.28)}
+.btn-pri:hover{box-shadow:0 6px 18px rgba(79,70,229,.4)}
+.btn-ghost:hover{background:#eef1fb;border-color:var(--pri3)}
+table.dt thead th{background:#f8f9fe;position:sticky;top:0;z-index:1}
+table.dt tbody tr{transition:background .12s ease}
+table.dt tbody tr:hover{background:#f5f6ff}
+.page-h h1{letter-spacing:-.3px}
+.badge{transition:transform .12s ease}
+.kpi:hover{transform:translateY(-2px);box-shadow:var(--sh2)}
+.kpi{transition:transform .16s ease,box-shadow .16s ease}
+.subtabs .stb{transition:background .14s ease,color .14s ease}
+.login-card{box-shadow:0 24px 80px rgba(17,22,41,.4)}
+.gov-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+@media(max-width:640px){.gov-grid{grid-template-columns:1fr}}
+.gov-grid .card{padding:16px;border-radius:14px}
+.gov-grid table.dt{font-size:12.5px}
+
 .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:8px 0 2px;font-size:12px}
 .crumbs .crumb{white-space:nowrap;padding:3px 10px;border-radius:14px;border:1px dashed transparent;background:transparent;font-size:12px;font-weight:600;color:var(--mut);cursor:pointer;transition:.15s}
 .crumbs button.crumb:hover{border-color:var(--pri2);background:#fff;color:var(--pri);text-decoration:none}
@@ -1018,6 +1064,7 @@ function notifFor(n){
 
 // ---------- shared module list (sidebar = 9-dot = hub = subtabs) ----------
 function visibleGroups(){
+  try{applyGroups();}catch(e){} // idempotent
   const groups={};
   MODS.forEach(m=>{if(canAny(m.id))(groups[m.grp]=groups[m.grp]||[]).push(m);});
   Object.keys(groups).forEach(g=>groups[g].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})));
@@ -1029,8 +1076,8 @@ function renderSide(){
   const groups=visibleGroups();
   let html='';
   GROUP_ORDER.forEach(g=>{if(!groups[g])return;
-    html+='<div class="side-cap">'+esc(g.toUpperCase())+'</div>';
-    groups[g].forEach(m=>{html+='<div class="side-link'+(CUR.mod===m.id?' on':'')+'" data-nav="'+m.id+'"><span class="si">'+(m.icon||'📁')+'</span>'+esc(m.name)+(m.isNew?'<span class="new">NEW</span>':'')+'</div>';});
+    html+='<div class="side-cap">'+(GROUP_ICON[g]||'')+' '+esc(g.toUpperCase())+'<span class="side-cnt" title="'+groups[g].length+' screens">'+groups[g].length+'</span></div>';
+    groups[g].forEach(m=>{html+='<div class="side-link'+(CUR.mod===m.id?' on':'')+'" data-nav="'+m.id+'" title="'+esc(modDesc(m))+'"><span class="si">'+(m.icon||'📁')+'</span>'+esc(m.name)+(m.isNew?'<span class="new">NEW</span>':'')+'</div>';});
   });
   html+='<div class="side-cap" style="margin-top:18px">SESSION</div><div class="side-link" data-sess-open><span class="si">📅</span>'+esc(SESS())+'</div>';
   $('#side').innerHTML=html;
@@ -1242,10 +1289,41 @@ function injectPrintButtons(){
 
 // ERP map / hub
 function renderHub(){
+  // Round 38 — the ERP Map as searchable group cards: overview -> masters -> operations -> system,
+  // every module alphabetical inside its group. The search filters live across all groups.
+  applyGroups();
   const groups=visibleGroups();
-  let tiles='';let n=0;
-  GROUP_ORDER.forEach(g=>{(groups[g]||[]).forEach(m=>{if(!canAny(m.id))return;n++;tiles+='<div class="tile" data-nav="'+m.id+'" title="'+esc(modDesc(m))+'"><div class="ti" style="background:'+tileColor(n)+'">'+(m.icon||'📁')+'</div><b>'+esc(m.name)+'</b></div>';});});
-  $('#main').innerHTML='<div class="page-h"><div><h1>🗂️ Ecosystem Hub</h1><div class="sub">'+n+' screens — everything your school runs, in one place</div></div></div><div class="tiles">'+tiles+'</div>';
+  let cards='';let n=0;
+  GROUP_ORDER.forEach(g=>{
+    const list=(groups[g]||[]).filter(m=>canAny(m.id));
+    if(!list.length)return;
+    n+=list.length;
+    cards+='<section class="hub-grp" data-hubg="'+esc(g)+'" data-full="'+list.length+'"><div class="hub-cap"><span class="hub-gi">'+(GROUP_ICON[g]||'📁')+'</span>'+esc(g)+'<span class="hub-cnt" data-cnt>'+list.length+'</span></div><div class="tiles" data-tiles>'+
+      list.map(m=>'<div class="tile" data-nav="'+m.id+'" data-name="'+esc(m.name.toLowerCase())+'" data-desc="'+esc(String(modDesc(m)).toLowerCase())+'" title="'+esc(modDesc(m))+'"><div class="ti" style="background:'+tileColor(list.indexOf(m)+1)+'">'+(m.icon||'📁')+'</div><b>'+esc(m.name)+'</b></div>').join('')+
+      '</div></section>';
+  });
+  $('#main').innerHTML='<div class="page-h"><div><h1>🗂️ Ecosystem Hub</h1><div class="sub">'+n+' screens — everything your school runs, in one place. Click any tile, or search below.</div></div></div>'+
+  '<div class="hub-search"><input id="hubSearch" type="search" placeholder="🔍 Search '+n+' modules — fees, hostel, timetable…" autocomplete="off"><span class="hub-find" id="hubFind"></span></div>'+
+  '<div id="hubCards">'+cards+'</div><div id="hubEmpty" class="empty hidden"><div class="e-ic">🔍</div><b>No module matches your search</b><p class="small">Try a shorter word — every module is listed under its group.</p></div>';
+  const inp=$('#hubSearch');
+  if(inp)inp.addEventListener('input',()=>{
+    const q=inp.value.trim().toLowerCase();
+    let hits=0;
+    $$('#hubCards .hub-grp').forEach(sec=>{
+      let show=0;
+      $$('.tile',sec).forEach(t=>{
+        const hit=!q||t.dataset.name.indexOf(q)>=0||t.dataset.desc.indexOf(q)>=0;
+        t.classList.toggle('hidden',!hit);
+        if(hit){show++;hits++;}
+      });
+      sec.classList.toggle('hidden',show===0);
+      const cnt=sec.querySelector('[data-cnt]');
+      if(cnt)cnt.textContent=q?show:(sec.dataset.full||'');
+    });
+    const fe=$('#hubFind');
+    if(fe)fe.textContent=q?hits+' found':'';
+    $('#hubEmpty').classList.toggle('hidden',hits>0);
+  });
 };
 
 
@@ -2091,9 +2169,376 @@ function defT(id,name,fields,opts){
 
 
 // ---------- MODULE REGISTRY ----------
-const GROUP_ORDER=['Dashboards','Master Data','Student Info','Finance & Fees','Accounts','Payroll & HR','Academics','Attendance','Examinations','Online Learning','NEP & HPC','Front Office','Admissions & Leads','Library','Inventory & Purchase','Assets','Transport','Hostel','Canteen & Wallet','Health & Wellness','Discipline','Certificates & IDs','Communication','Meetings & Surveys','Events & Calendar','Infra & Labs','Alumni & Website','Compliance','Support','Integrations','System & Security'];
+const GROUP_ORDER=["Dashboards", "Master Data", "Admissions & Leads", "Academics", "Attendance", "Examinations", "Students & Discipline", "Health & Wellness", "Front Office", "Library", "Finance & Fees", "Accounts", "Payroll & HR", "Communication & Events", "Meetings & Surveys", "Certificates & IDs", "Transport", "Hostel", "Canteen & Wallet", "Inventory, Purchase & Assets", "Infra & Labs", "Online Learning", "NEP & HPC", "Alumni & Website", "Compliance", "Support", "System & Security"];
 
-const GROUP_ICON={'Dashboards':'📊','Master Data':'🗄️','Student Info':'🎓','Finance & Fees':'💰','Accounts':'🧾','Payroll & HR':'👥','Academics':'📚','Attendance':'🗓️','Examinations':'📝','Online Learning':'💻','NEP & HPC':'🌱','Front Office':'🛎️','Admissions & Leads':'🎯','Library':'📖','Inventory & Purchase':'📦','Assets':'🏢','Transport':'🚌','Hostel':'🛏️','Canteen & Wallet':'🍽️','Health & Wellness':'🩺','Discipline':'⚖️','Certificates & IDs':'📜','Communication':'📣','Meetings & Surveys':'💬','Events & Calendar':'🎉','Infra & Labs':'🔬','Alumni & Website':'🌐','Compliance':'✅','Support':'🎧','Integrations':'🔌','System & Security':'🛡️'};
+const GROUP_ICON={"Dashboards": "\ud83d\udcca", "Master Data": "\ud83d\uddc4\ufe0f", "Admissions & Leads": "\ud83c\udfaf", "Academics": "\ud83d\udcda", "Attendance": "\ud83d\uddd3\ufe0f", "Examinations": "\ud83d\udcdd", "Students & Discipline": "\ud83c\udf93", "Health & Wellness": "\ud83e\ude7a", "Front Office": "\ud83d\udece\ufe0f", "Library": "\ud83d\udcd6", "Finance & Fees": "\ud83d\udcb0", "Accounts": "\ud83e\uddfe", "Payroll & HR": "\ud83d\udc65", "Communication & Events": "\ud83d\udce3", "Meetings & Surveys": "\ud83d\udcac", "Certificates & IDs": "\ud83d\udcdc", "Transport": "\ud83d\ude8c", "Hostel": "\ud83d\udecf\ufe0f", "Canteen & Wallet": "\ud83c\udf7d\ufe0f", "Inventory, Purchase & Assets": "\ud83d\udce6", "Infra & Labs": "\ud83d\udd2c", "Online Learning": "\ud83d\udcbb", "NEP & HPC": "\ud83c\udf31", "Alumni & Website": "\ud83c\udf10", "Compliance": "\u2705", "Support": "\ud83c\udfa7", "System & Security": "\ud83d\udee1\ufe0f"};
+
+// ---------- Round 38: research-informed group map (SAP S/4HANA, Oracle NetSuite, Microsoft Dynamics 365,
+// Odoo, Infor CloudSuite, Acumatica, Sage Intacct, ERPNext/Frappe Education, Zoho, Workday). The funnel
+// follows the school workflow: overview -> masters -> admissions -> academics -> attendance -> exams ->
+// student life -> offices -> money -> people -> communication -> records -> operations -> outreach -> system.
+// Assets join stores, integrations join system, calendar joins communication, engagement widgets join the
+// website — no half-empty groups; modules are listed alphabetically inside every group at render time.
+const GROUP_REMAP={
+  'acadDash':'Academics',
+  'acadSess':'Master Data',
+  'acal':'Communication & Events',
+  'acctDash':'Accounts',
+  'admFields':'System & Security',
+  'admSet':'System & Security',
+  'admit':'Examinations',
+  'advances':'Payroll & HR',
+  'affil':'Compliance',
+  'alCheckin':'Alumni & Website',
+  'alDash':'Alumni & Website',
+  'alEvents':'Alumni & Website',
+  'alumni':'Alumni & Website',
+  'amc':'Inventory, Purchase & Assets',
+  'apprCrit':'Payroll & HR',
+  'apprCyc':'Payroll & HR',
+  'apprLeave':'Attendance',
+  'appraisal':'Payroll & HR',
+  'apps':'Dashboards',
+  'appts':'Front Office',
+  'arrears':'Payroll & HR',
+  'asDash':'Inventory, Purchase & Assets',
+  'asRep':'Inventory, Purchase & Assets',
+  'asm':'Examinations',
+  'asmDash':'Examinations',
+  'asmRes':'Examinations',
+  'assetAssign':'Inventory, Purchase & Assets',
+  'assetAud':'Inventory, Purchase & Assets',
+  'assetCat':'Inventory, Purchase & Assets',
+  'assetDisp':'Inventory, Purchase & Assets',
+  'assets':'Inventory, Purchase & Assets',
+  'attRep':'Attendance',
+  'attStaff':'Attendance',
+  'attStud':'Attendance',
+  'auditl':'System & Security',
+  'backup':'System & Security',
+  'bankAccts':'Accounts',
+  'banners':'Alumni & Website',
+  'bcastNew':'Communication & Events',
+  'bioAgent':'Attendance',
+  'bioDev':'Attendance',
+  'bioFace':'Attendance',
+  'bioLog':'Attendance',
+  'bldgs':'Infra & Labs',
+  'bookings':'Infra & Labs',
+  'books':'Library',
+  'budget':'Accounts',
+  'bulkFee':'Finance & Fees',
+  'canAcc':'Canteen & Wallet',
+  'canLeave':'Canteen & Wallet',
+  'canOutlet':'Canteen & Wallet',
+  'canRef':'Canteen & Wallet',
+  'canRep':'Canteen & Wallet',
+  'canSet':'Canteen & Wallet',
+  'canSettle':'Canteen & Wallet',
+  'canShift':'Canteen & Wallet',
+  'canStock':'Canteen & Wallet',
+  'canTop':'Canteen & Wallet',
+  'carryFwd':'Finance & Fees',
+  'cbcAssess':'NEP & HPC',
+  'cbcComp':'NEP & HPC',
+  'cbcPath':'NEP & HPC',
+  'cbcStrands':'NEP & HPC',
+  'cctvCams':'Infra & Labs',
+  'cctvLog':'Infra & Labs',
+  'cctvWall':'Infra & Labs',
+  'certLog':'Certificates & IDs',
+  'certTpl':'Certificates & IDs',
+  'certs':'Certificates & IDs',
+  'cfields':'System & Security',
+  'challans':'Finance & Fees',
+  'chat':'Support',
+  'checkups':'Health & Wellness',
+  'circulars':'Communication & Events',
+  'classes':'Master Data',
+  'clsTeachers':'Master Data',
+  'cocur':'Examinations',
+  'cocurGr':'Examinations',
+  'collect':'Finance & Fees',
+  'commsW':'Communication & Events',
+  'compCal':'Compliance',
+  'compCheck':'Compliance',
+  'compDash':'Compliance',
+  'compDocs':'Compliance',
+  'compRec':'Compliance',
+  'compRep':'Compliance',
+  'compVal':'Compliance',
+  'complaints':'Front Office',
+  'comps':'Communication & Events',
+  'conc':'Finance & Fees',
+  'contrib':'Alumni & Website',
+  'counsel':'Admissions & Leads',
+  'cwLog':'Academics',
+  'dash':'Dashboards',
+  'datesheet':'Examinations',
+  'dep':'Inventory, Purchase & Assets',
+  'depts':'Master Data',
+  'desig':'Master Data',
+  'desigAccess':'System & Security',
+  'disc':'Compliance',
+  'discCounsel':'Students & Discipline',
+  'disclosure':'Alumni & Website',
+  'docAlert':'Transport',
+  'doctorVisits':'Health & Wellness',
+  'drivers':'Transport',
+  'due':'Finance & Fees',
+  'dueSlips':'Finance & Fees',
+  'electives':'Academics',
+  'engAuto':'Alumni & Website',
+  'engBday':'Alumni & Website',
+  'engDesign':'Alumni & Website',
+  'engFest':'Alumni & Website',
+  'enq':'Admissions & Leads',
+  'events':'Communication & Events',
+  'exDash':'Examinations',
+  'examSched':'Examinations',
+  'examTypes':'Examinations',
+  'exams':'Examinations',
+  'expHeads':'Accounts',
+  'expense':'Accounts',
+  'faceSearch':'Students & Discipline',
+  'facilities':'Alumni & Website',
+  'feeAudit':'Finance & Fees',
+  'feeColl':'Finance & Fees',
+  'feeDash':'Finance & Fees',
+  'feeDisc':'Finance & Fees',
+  'feeGroups':'Finance & Fees',
+  'feeHeads':'Finance & Fees',
+  'feePlans':'Finance & Fees',
+  'feeday':'Finance & Fees',
+  'fine':'Finance & Fees',
+  'fnf':'Payroll & HR',
+  'foDash':'Front Office',
+  'foReport':'Front Office',
+  'followups':'Admissions & Leads',
+  'gallery':'Alumni & Website',
+  'gatePass':'Front Office',
+  'gps':'Transport',
+  'gradeScheme':'Examinations',
+  'grn':'Inventory, Purchase & Assets',
+  'gwSet':'System & Security',
+  'help':'Support',
+  'hoDash':'Hostel',
+  'hoHostels':'Hostel',
+  'hoTypes':'Hostel',
+  'holidays':'Attendance',
+  'hostelAssign':'Hostel',
+  'hostelRooms':'Hostel',
+  'houses':'Master Data',
+  'hpc':'NEP & HPC',
+  'hpcApp':'NEP & HPC',
+  'hpcFw':'NEP & HPC',
+  'hrDash':'Payroll & HR',
+  'hub':'Dashboards',
+  'hw':'Academics',
+  'idDesign':'Certificates & IDs',
+  'idLog':'Certificates & IDs',
+  'idcards':'Certificates & IDs',
+  'ids':'Certificates & IDs',
+  'importhub':'System & Security',
+  'incHeads':'Accounts',
+  'incidents':'Students & Discipline',
+  'income':'Accounts',
+  'infirmary':'Health & Wellness',
+  'inspect':'Compliance',
+  'integr':'System & Security',
+  'invAdd':'Inventory, Purchase & Assets',
+  'invCat':'Inventory, Purchase & Assets',
+  'invDash':'Inventory, Purchase & Assets',
+  'invPOS':'Inventory, Purchase & Assets',
+  'invSales':'Inventory, Purchase & Assets',
+  'issueDep':'Inventory, Purchase & Assets',
+  'items':'Inventory, Purchase & Assets',
+  'jobs':'Alumni & Website',
+  'kbArt':'Support',
+  'kbCat':'Support',
+  'labBatch':'Infra & Labs',
+  'labInc':'Infra & Labs',
+  'labIssue':'Infra & Labs',
+  'labStock':'Infra & Labs',
+  'labsT':'Infra & Labs',
+  'landing':'Alumni & Website',
+  'lateFine':'Finance & Fees',
+  'leadSet':'Admissions & Leads',
+  'leadsBoard':'Admissions & Leads',
+  'leadsDash':'Admissions & Leads',
+  'leaveReq':'Payroll & HR',
+  'leaveTypes':'Attendance',
+  'ledgers':'Accounts',
+  'lesson':'Academics',
+  'libCat':'Library',
+  'libDash':'Library',
+  'libIssue':'Library',
+  'libLog':'Library',
+  'libRpt':'Library',
+  'licenses':'Compliance',
+  'liveCls':'Online Learning',
+  'liveSet':'Online Learning',
+  'lpDash':'Academics',
+  'lpRep':'Academics',
+  'maint':'Infra & Labs',
+  'marksEntry':'Examinations',
+  'masterControl':'System & Security',
+  'medEvent':'Health & Wellness',
+  'medStock':'Health & Wellness',
+  'meetings':'Meetings & Surveys',
+  'menu':'Canteen & Wallet',
+  'merits':'Students & Discipline',
+  'messBill':'Hostel',
+  'messMenu':'Hostel',
+  'modSet':'System & Security',
+  'msRem':'Examinations',
+  'msUp':'Examinations',
+  'msgLog':'Communication & Events',
+  'msgTpl':'Communication & Events',
+  'nepAct':'NEP & HPC',
+  'nepComp':'NEP & HPC',
+  'nepPeer':'NEP & HPC',
+  'nepSelf':'NEP & HPC',
+  'news':'Alumni & Website',
+  'notices':'Communication & Events',
+  'notifSet':'System & Security',
+  'nsfw':'System & Security',
+  'oc':'Online Learning',
+  'ocCat':'Online Learning',
+  'ocCert':'Online Learning',
+  'ocCoupon':'Online Learning',
+  'ocDash':'Online Learning',
+  'ocEnroll':'Online Learning',
+  'ocGuide':'Online Learning',
+  'ocLearn':'Online Learning',
+  'ocMark':'Online Learning',
+  'ocOrder':'Online Learning',
+  'ocRep':'Online Learning',
+  'ocSet':'Online Learning',
+  'oeTopics':'Examinations',
+  'onlineExams':'Examinations',
+  'onlineReg':'Admissions & Leads',
+  'onlineRes':'Examinations',
+  'osmDash':'NEP & HPC',
+  'osmEval':'NEP & HPC',
+  'osmMod':'NEP & HPC',
+  'osmRep':'NEP & HPC',
+  'osmSess':'NEP & HPC',
+  'parents':'Master Data',
+  'passes':'Hostel',
+  'payReq':'Finance & Fees',
+  'payroll':'Payroll & HR',
+  'payrollRun':'Payroll & HR',
+  'payslips':'Payroll & HR',
+  'perm':'System & Security',
+  'phoneLog':'Front Office',
+  'photoBooth':'Students & Discipline',
+  'platUpd':'Support',
+  'po':'Inventory, Purchase & Assets',
+  'pos':'Canteen & Wallet',
+  'posLog':'Canteen & Wallet',
+  'postal':'Front Office',
+  'practicals':'Infra & Labs',
+  'profile':'System & Security',
+  'promote':'Academics',
+  'ptm':'Meetings & Surveys',
+  'ptmDash':'Meetings & Surveys',
+  'ptmFeed':'Meetings & Surveys',
+  'ptmFollow':'Meetings & Surveys',
+  'ptmRec':'Meetings & Surveys',
+  'ptmSlots':'Meetings & Surveys',
+  'qrAudit':'Attendance',
+  'qrDev':'Attendance',
+  'qrLog':'Attendance',
+  'qrRep':'Attendance',
+  'questions':'Examinations',
+  'rcCBSE':'Examinations',
+  'rechargeReq':'Canteen & Wallet',
+  'recon':'Accounts',
+  'recruit':'Payroll & HR',
+  'recycle':'Students & Discipline',
+  'reportCard':'Examinations',
+  'reports':'Dashboards',
+  'reqn':'Inventory, Purchase & Assets',
+  'resources':'Academics',
+  'resv':'Library',
+  'roomCap':'Infra & Labs',
+  'roomStock':'Infra & Labs',
+  'roomUse':'Infra & Labs',
+  'rooms':'Infra & Labs',
+  'routes':'Transport',
+  'rti':'Compliance',
+  'salTpl':'Payroll & HR',
+  'scDash':'Academics',
+  'sched':'Communication & Events',
+  'schoolsAdmin':'System & Security',
+  'security':'System & Security',
+  'settings':'System & Security',
+  'sigSet':'System & Security',
+  'slides':'Alumni & Website',
+  'social':'System & Security',
+  'staff':'Master Data',
+  'statCheck':'Compliance',
+  'stuCat':'Master Data',
+  'stuExit':'Students & Discipline',
+  'stuLeave':'Students & Discipline',
+  'studash':'Dashboards',
+  'students':'Master Data',
+  'subAssign':'Master Data',
+  'subHist':'System & Security',
+  'subTeach':'Master Data',
+  'subjects':'Master Data',
+  'subm':'Academics',
+  'subs':'System & Security',
+  'supPay':'Inventory, Purchase & Assets',
+  'surveyQ':'Meetings & Surveys',
+  'surveyR':'Meetings & Surveys',
+  'surveys':'Meetings & Surveys',
+  'svyDash':'Meetings & Surveys',
+  'svyMine':'Meetings & Surveys',
+  'syllabus':'Academics',
+  'tally':'Finance & Fees',
+  'tcPrint':'Students & Discipline',
+  'teacherFB':'Meetings & Surveys',
+  'testi':'Alumni & Website',
+  'tgBot':'System & Security',
+  'tickets':'Support',
+  'trDash':'Transport',
+  'trStudents':'Transport',
+  'training':'Payroll & HR',
+  'tt':'Academics',
+  'ttMap':'Academics',
+  'ttRep':'Academics',
+  'ttSetup':'Academics',
+  'ttSub':'Academics',
+  'undo':'System & Security',
+  'userLog':'System & Security',
+  'users':'System & Security',
+  'vacc':'Health & Wellness',
+  'vehicles':'Transport',
+  'vendors':'Inventory, Purchase & Assets',
+  'visitors':'Front Office',
+  'vouchers':'Accounts',
+  'wallet':'Canteen & Wallet',
+  'walletTx':'Canteen & Wallet',
+  'webDash':'Alumni & Website',
+  'webNav':'Alumni & Website',
+  'webPages':'Alumni & Website',
+  'webSet':'Alumni & Website',
+  'webTpl':'Alumni & Website',
+  'workers':'Master Data'
+};
+
+// Safety net: any module not listed above is remapped by its OLD group name.
+const GROUP_RENAME={'Academics':'Academics', 'Accounts':'Accounts', 'Admissions & Leads':'Admissions & Leads', 'Alumni & Website':'Alumni & Website', 'Assets':'Inventory, Purchase & Assets', 'Attendance':'Attendance', 'Canteen & Wallet':'Canteen & Wallet', 'Certificates & IDs':'Certificates & IDs', 'Communication':'Communication & Events', 'Compliance':'Compliance', 'Dashboards':'Dashboards', 'Discipline':'Students & Discipline', 'Events & Calendar':'Communication & Events', 'Examinations':'Examinations', 'Finance & Fees':'Finance & Fees', 'Front Office':'Front Office', 'Health & Wellness':'Health & Wellness', 'Hostel':'Hostel', 'Infra & Labs':'Infra & Labs', 'Integrations':'System & Security', 'Inventory & Purchase':'Inventory, Purchase & Assets', 'Library':'Library', 'Master Data':'Master Data', 'Meetings & Surveys':'Meetings & Surveys', 'NEP & HPC':'NEP & HPC', 'Online Learning':'Online Learning', 'Payroll & HR':'Payroll & HR', 'Student Info':'Students & Discipline', 'Support':'Support', 'System & Security':'System & Security', 'Transport':'Transport'};
+
+// Idempotent: applies the map once, keeps every registration file untouched (no TDZ risk).
+let GROUPS_APPLIED=false;
+function applyGroups(){
+  if(GROUPS_APPLIED)return;
+  GROUPS_APPLIED=true;
+  MODS.forEach(m=>{m.grp=GROUP_REMAP[m.id]||GROUP_RENAME[m.grp]||m.grp;});
+};
 
 const MODS=[];
 
@@ -2251,6 +2696,12 @@ function modDesc(m){
    scope checks only (kept minimal). An unregistered handler is blocked and audited. */
 
 const ACT_PERM={
+absAlertToggle:['attStud'],
+absAlertCh:['attStud'],
+govUdiseCsv:['govData'],
+govOasisCsv:['govData'],
+govRteCsv:['govData'],
+govPrint:['govData'],
 fordCsv:['foReport'],
 fordGo:['foReport'],
 fordPrint:['foReport'],
@@ -3233,6 +3684,25 @@ function attStaffMarkLeave(empId,type,dates,st){
   });
   return n;
 };
+// ---------- Instant Absent Alerts (Round 39, Entab/Edunext pattern) ----------
+// Professional parent notification on every newly-marked Absent: app push + the chosen SMS/WhatsApp
+// channel, logged in the SMS/WhatsApp Log for audit. Toggle + channel live on the attendance screen.
+function absAlertFire(list){
+  if(!list.length)return;
+  if(!DB.flags)DB.flags={};
+  if(DB.flags.absentAlerts===false)return;
+  const ch=DB.flags.absAlertCh||'App + SMS';
+  const sch=(DB.settings&&tbl('settings')[0]&&tbl('settings')[0].schoolName)||'School ERP';
+  list.forEach(a=>{
+    notify('Absent alert — '+(a.name||a.adm),
+      (a.name||a.adm)+' was marked ABSENT on '+a.date+' at '+sch+'. If this is unexpected, please contact the class teacher today.',
+      'Attendance','adm:'+a.adm);
+  });
+  tbl('msgLog').push({id:uid('ml'),date:today(),channel:ch,audience:'Parents — '+list.length+' absent student'+(list.length>1?'s':''),count:list.length,status:'Sent',by:(ME&&ME.user)||'system'});
+  audit('CREATE','notifs','','instant absent alerts — '+list.length+' parent notification(s) via '+ch);
+  save();
+};
+
 function attStudMarkLeave(admNo,type,dates,st){
   const stu=rowById(admNo,'students');
   let n=0;
@@ -3401,7 +3871,7 @@ function scrAttStud(){
   const clsSel=ME.role==='student'
     ?'<span class="badge b-pri">'+esc(ATT.cls||'My class')+'</span>'
     :'<select class="mini" id="attCls">'+scoped.map(c=>'<option'+(ATT.cls===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>';
-  $('#main').innerHTML='<div class="page-h"><div><h1>🙋 Student Attendance</h1><div class="sub">Pick a date → P-A-L-H chips for every student • synced with the Holiday/Weekly-off calendar (auto Hol/W) • Monthly register + reports</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('attStud','e')?'<button class="btn btn-ghost" data-act="attAllP">✔ All Present</button><button class="btn btn-pri" data-act="attSaveStud">💾 Save attendance</button>':'<span class="badge b-mut">View only — no edit access</span>')+'</div></div>'+
+  $('#main').innerHTML='<div class="page-h"><div><h1>🙋 Student Attendance</h1><div class="sub">Pick a date → P-A-L-H chips for every student • synced with the Holiday/Weekly-off calendar (auto Hol/W) • Monthly register + reports</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(can('attStud','e')?'<button class="btn btn-ghost" data-act="attAllP">✔ All Present</button><button class="btn btn-pri" data-act="attSaveStud">💾 Save attendance</button>'+((DB.flags||{}).absentAlerts===false?'':'<button class="btn btn-ghost" data-act="absAlertCh" title="Notification channel used for absent alerts">📢 '+((DB.flags||{}).absAlertCh||'App + SMS')+'</button>')+'<button class="btn '+((DB.flags||{}).absentAlerts===false?'btn-ghost':'btn-pri')+'" data-act="absAlertToggle" title="Instant parent notification on every newly-marked Absent (app + SMS/WhatsApp channel, logged in SMS/WhatsApp Log)">🔔 Absent Alerts: '+((DB.flags||{}).absentAlerts===false?'OFF':'ON')+'</button>':'<span class="badge b-mut">View only — no edit access</span>')+'</div></div>'+
   '<div class="toolbar">'+
   '<button class="chip'+(ATT.mode==='day'?' on':'')+'" data-attmode="day">✏️ Mark (Daily)</button>'+
   '<button class="chip'+(ATT.mode==='reg'?' on':'')+'" data-attmode="reg">📅 Monthly Register</button>'+
@@ -3473,6 +3943,8 @@ function renderAttStudGrid(){
   }));
 };
 
+ACT.absAlertToggle=()=>{if(!can('attStud','e'))return toast('Permission denied','bad');if(!DB.flags)DB.flags={};DB.flags.absentAlerts=(DB.flags.absentAlerts===false);audit('EDIT','settings','','absent alerts toggled '+(DB.flags.absentAlerts===false?'OFF':'ON'));save();scrAttStud();toast('Instant Absent Alerts '+(DB.flags.absentAlerts===false?'disabled':'enabled — parents are notified on every new Absent'),'ok');};
+ACT.absAlertCh=()=>{if(!can('attStud','e'))return toast('Permission denied','bad');if(!DB.flags)DB.flags={};const opts=['App + SMS','App + WhatsApp','SMS only','App push'];const i=opts.indexOf(DB.flags.absAlertCh||'App + SMS');DB.flags.absAlertCh=opts[(i+1)%opts.length];audit('EDIT','settings','','absent alert channel set to '+DB.flags.absAlertCh);save();scrAttStud();toast('Absent alert channel: '+DB.flags.absAlertCh,'ok');};
 ACT.attAllP=()=>{
   if(!can('attStud','e'))return toast('Permission denied','bad');
   if(ATT.mode==='day'){
@@ -3514,9 +3986,9 @@ ACT.attSaveStud=()=>{
       if(ex){if(ex.st!==st){if(st==='A')absNew.push({adm:adm,name:stus[adm]?stus[adm].name:'',date:ATT.date});ex.st=st;n++;}}
       else{const s=stus[adm]||{};rows.push({id:uid('at'),ses:SESS(),admNo:adm,name:s.name||'',class:ATT.cls,date:ATT.date,st:st});n++;if(st==='A')absNew.push({adm:adm,name:stus[adm]?stus[adm].name:'',date:ATT.date});}
     });
-    absNew.forEach(a=>notify('Absent: '+(a.name||a.adm),a.date+' on '+(a.name||a.adm)+' was marked absent. Please inform the school office.','Attendance','adm:'+a.adm));
+    absAlertFire(absNew);
     audit('EDIT','att','','attendance saved ('+n+' students)');save();
-    toast(n+' students saved ✓'+(absNew.length?' • '+absNew.length+' absent notification bheji':''),'ok');
+    toast(n+' students saved ✓'+(absNew.length?' • '+absNew.length+' absent alert(s) sent to parents':''),'ok');
     renderAttDay();return;
   }
   // register mode
@@ -3537,10 +4009,10 @@ ACT.attSaveStud=()=>{
     if(ex){if(ex.st!==st){if(st==='A')absNew.push({adm:adm,name:stus[adm]?stus[adm].name:'',date:date});ex.st=st;n++;}}
     else{const s=stus[adm]||{};rows.push({id:uid('at'),ses:SESS(),admNo:adm,name:s.name||'',class:ATT.cls,date:date,st:st});n++;if(st==='A')absNew.push({adm:adm,name:stus[adm]?stus[adm].name:'',date:date});}
   });
-  absNew.forEach(a=>notify('Absent: '+(a.name||a.adm),a.date+' on '+(a.name||a.adm)+' was marked absent. Please inform the school office.','Attendance','adm:'+a.adm));
+  absAlertFire(absNew);
   audit('EDIT','att','','attendance saved ('+n+' cells'+(blocked?', '+blocked+' holiday/weekoff/future cells skipped':'')+')');
   save();
-  toast(n+' attendance cells saved ✓'+(blocked?' • '+blocked+' skipped (holiday/weekoff/future)':'')+(absNew.length?' • '+absNew.length+' absent notification':''),'ok');
+  toast(n+' attendance cells saved ✓'+(blocked?' • '+blocked+' skipped (holiday/weekoff/future)':'')+(absNew.length?' • '+absNew.length+' absent alert(s) sent to parents':''),'ok');
   renderAttStudGrid();
 };
 
@@ -4151,6 +4623,37 @@ C('engAuto','Auto-send Settings','🎚️','Communication','engAuto');
 /* modules/compliance.js — Round 13 modular source. ONE SIDEBAR GROUP = ONE FILE: this group's tables (defT) live here,
    tables owned by other modules are read-only here. @owns: affil, compCheck, compDocs, compRec, compRep, compVal, disc, inspect, licenses, rti, statCheck. @reads: (none).
    Handlers are permission-checked by the core/70_actions.js gate. */
+// ---------- U-DISE+ / OASIS / RTE government exports (Round 39) ----------
+function govDl(name,rows){const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const csv=rows.map(r=>r.map(q).join(',')).join('\n');const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download=name;a.click();toast(name+' downloaded ('+(rows.length-1)+' rows)','ok');}
+function scrGovData(){
+  const stu=tbl('students').filter(inSession).filter(s=>s.status==='Active');
+  const byCls={};stu.forEach(s=>byCls[s.class]=(byCls[s.class]||0)+1);
+  const byGen={};stu.forEach(s=>byGen[s.gender||'—']=(byGen[s.gender||'—']||0)+1);
+  const byCat={};stu.forEach(s=>byCat[s.category||'General']=(byCat[s.category||'General']||0)+1);
+  const rte=stu.filter(s=>/RTE|EWS|Weaker|Disadvant|DG/i.test(s.category||''));
+  const quota=Math.ceil(stu.length*0.25);
+  const mask=a=>{a=String(a||'');return a.length>=4?'XXXX-XXXX-'+a.slice(-4):(a||'—');};
+  const rowsHtml=(arr)=>arr.map(x=>'<tr>'+x.map(c=>'<td>'+esc(c==null?'':c)+'</td>').join('')+'</tr>').join('');
+  $('#main').innerHTML='<div class="page-h"><div><h1>🏛️ Government Data Exports</h1><div class="sub">U-DISE+ school snapshot • CBSE OASIS student export • RTE Section 12(1)(c) quota — generated live from student records • session '+esc(SESS())+'</div></div><button class="btn btn-ghost" data-act="govPrint">🖨️ Print</button></div>'+
+  '<div class="gov-grid">'+
+  '<div class="card"><h3 style="margin-bottom:8px">📊 U-DISE+ Snapshot</h3><p class="small muted" style="margin-bottom:8px">Enrolment as on 30 September (U-DISE+ DCF Block II). Total active: <b>'+stu.length+'</b></p>'+
+  '<table class="dt"><thead><tr><th>Class</th><th>Students</th></tr></thead><tbody>'+rowsHtml(Object.keys(byCls).sort().map(k=>[k,byCls[k]]))+'</tbody></table>'+
+  '<p class="small" style="margin-top:8px">Gender: '+Object.keys(byGen).map(k=>esc(k)+' '+byGen[k]).join(' • ')+'</p>'+
+  '<p class="small">Social category: '+Object.keys(byCat).map(k=>esc(k)+' '+byCat[k]).join(' • ')+'</p>'+
+  '<button class="btn btn-pri" data-act="govUdiseCsv" style="margin-top:10px">📤 U-DISE+ CSV</button></div>'+
+  '<div class="card"><h3 style="margin-bottom:8px">🏫 CBSE OASIS Student Export</h3><p class="small muted" style="margin-bottom:8px">One row per active student — Aadhaar masked (last 4 only), APAAR included when filled. '+stu.length+' rows ready.</p>'+
+  '<table class="dt"><thead><tr><th>Adm No</th><th>Name</th><th>Class</th><th>Gender</th><th>Aadhaar</th><th>APAAR</th></tr></thead><tbody>'+rowsHtml(stu.slice(0,8).map(s=>[s.admNo,s.name,s.class,s.gender||'—',mask(s.aadhaar),s.apaar||'—']))+(stu.length>8?'<tr><td colspan="6" class="muted">… '+(stu.length-8)+' more rows in the CSV export</td></tr>':'')+'</tbody></table>'+
+  '<button class="btn btn-pri" data-act="govOasisCsv" style="margin-top:10px">📤 OASIS CSV ('+stu.length+' students)</button></div>'+
+  '<div class="card"><h3 style="margin-bottom:8px">⚖️ RTE Section 12(1)(c) — 25% Quota</h3><p class="small muted" style="margin-bottom:8px">Students admitted under RTE / EWS / disadvantaged-group categories. Required quota: <b>'+quota+'</b> (25% of '+stu.length+'). Filled: <b>'+rte.length+'</b> '+(rte.length>=quota?'✓ met':'(short by '+(quota-rte.length)+')')+'</p>'+
+  '<table class="dt"><thead><tr><th>Adm No</th><th>Name</th><th>Class</th><th>Category</th><th>Admission</th></tr></thead><tbody>'+rowsHtml(rte.slice(0,8).map(s=>[s.admNo,s.name,s.class,s.category,fmtDate(s.admissionDate)]))+(rte.length>8?'<tr><td colspan="5" class="muted">… '+(rte.length-8)+' more rows in the CSV export</td></tr>':'')+'</tbody></table>'+
+  '<button class="btn btn-pri" data-act="govRteCsv" style="margin-top:10px">📤 RTE CSV ('+rte.length+' students)</button></div>'+
+  '</div>';
+}
+ACT.govUdiseCsv=()=>{if(!can('govData','x'))return toast('Permission denied','bad');const stu=tbl('students').filter(inSession).filter(s=>s.status==='Active');const byCls={};stu.forEach(s=>byCls[s.class]=(byCls[s.class]||0)+1);const byGen={};stu.forEach(s=>byGen[s.gender||'—']=(byGen[s.gender||'—']||0)+1);const byCat={};stu.forEach(s=>byCat[s.category||'General']=(byCat[s.category||'General']||0)+1);const rows=[['Section','Key','Count'],['Enrolment by class']].concat(Object.keys(byCls).sort().map(k=>['Class',k,byCls[k]])).concat([['Gender']]).concat(Object.keys(byGen).map(k=>['Gender',k,byGen[k]])).concat([['Social category']]).concat(Object.keys(byCat).map(k=>['Category',k,byCat[k]]));govDl('UDISE_snapshot_'+today()+'.csv',rows);};
+ACT.govOasisCsv=()=>{if(!can('govData','x'))return toast('Permission denied','bad');const stu=tbl('students').filter(inSession).filter(s=>s.status==='Active');const mask=a=>{a=String(a||'');return a.length>=4?'XXXX-XXXX-'+a.slice(-4):(a||'');};const rows=[['Admission No','Student Name','Class','Section/Roll','Gender','DOB','Father','Mother','Category','Aadhaar (masked)','APAAR ID','Admission Date']].concat(stu.map(s=>[s.admNo,s.name,s.class,s.roll||'',s.gender||'',s.dob||'',s.father||'',s.mother||'',s.category||'',mask(s.aadhaar),s.apaar||'',s.admissionDate||'']));govDl('OASIS_students_'+today()+'.csv',rows);};
+ACT.govRteCsv=()=>{if(!can('govData','x'))return toast('Permission denied','bad');const stu=tbl('students').filter(inSession).filter(s=>s.status==='Active');const rte=stu.filter(s=>/RTE|EWS|Weaker|Disadvant|DG/i.test(s.category||''));const rows=[['Admission No','Student Name','Class','Category','Admission Date','Parent Phone']].concat(rte.map(s=>[s.admNo,s.name,s.class,s.category,s.admissionDate||'',s.parentPhone||'']));govDl('RTE_25pct_'+today()+'.csv',rows);};
+ACT.govPrint=()=>{if(!can('govData','x'))return toast('Permission denied','bad');window.print();};
+
 defT('licenses','Licenses & Renewals',[['name','License','text',{req:1}],['authority','Authority','text'],['no','Certificate No','text'],['from','From','date'],['expiry','Expiry','date'],['status','Status','sel',{o:['Valid','Expires soon','Expired']}]]);
 
 defT('affil','Affiliation',[['board','Board','text'],['no','Affiliation No','text'],['from','From','date'],['to','Valid Till','date'],['status','Status','sel',{o:['Active','Expired']}]]);
@@ -4161,6 +4664,7 @@ defT('rti','RTI Register',[['date','Date','date'],['requester','Requester','text
 
 defT('statCheck','Statutory Checklist',[['item','Item','text',{req:1}],['freq','Frequency','sel',{o:['Quarterly','Half-yearly','Annual']}],['last','Last Done','date'],['next','Next Due','date'],['status','Status','sel',{o:['On track','Overdue']}]]);
 
+M('govData','U-DISE+ / OASIS / RTE Exports','🏛️','Compliance',()=>scrGovData(),{desc:'Live government exports: U-DISE+ enrolment snapshot, CBSE OASIS student data (Aadhaar masked, APAAR included), RTE 25% quota register — CSV download + print.'});
 C('licenses','Licenses & Renewals','📄','Compliance','licenses');
 
 C('affil','Affiliation','🏛️','Compliance','affil');
@@ -7069,7 +7573,7 @@ defT('students','Students Master',[
   ['route','Transport Route','sel',{o:()=>tbl('routes').map(r=>r.name)}],
   ['stop','Bus Stop','sel',{o:()=>allStops()}],
   ['hostel','Hostel','sel',{o:['—','Boys B-101','Girls G-201','Girls G-202']}],
-  ['admissionDate','Admission Date','date'],['aadhaar','Aadhaar (12-digit)','text',{u:1,hint:'duplicate Aadhaar will be rejected'}],['photo','Student Photo (JPG/PNG ≤ 100 KB)','photo'],['status','Status','sel',{o:['Active','Inactive','Left','Passed out']}],
+  ['admissionDate','Admission Date','date'],['aadhaar','Aadhaar (12-digit)','text',{u:1,hint:'duplicate Aadhaar will be rejected'}],['apaar','APAAR ID','text',{hint:'APAAR / student registry ID (ABC…) — used in CBSE OASIS & government exports'}],['photo','Student Photo (JPG/PNG ≤ 100 KB)','photo'],['status','Status','sel',{o:['Active','Inactive','Left','Passed out']}],
   ['feesPlan','Fee Plan','sel',{o:()=>tbl('feePlans').map(p=>p.name)}],
   ['notes','Notes','txt',{w2:1}]
 ],{key:'admNo',title:'name',note:'Central student record — edited here, visible in every module'});
@@ -8623,7 +9127,7 @@ function student360(id){
   const sec=(t,body)=>'<div class="drawer-sec"><b>'+t+'</b>'+body+'</div>';
   let html='<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span class="pav" style="width:46px;height:46px;font-size:16px;background:'+avaColor(s.name)+'">'+initials(s.name)+'</span><div><b style="font-size:16px">'+esc(s.name)+'</b><div class="muted small">'+esc(s.admNo)+' • '+esc(s.class)+' • '+esc(s.gender||'')+'</div></div>'+(canE?'<button class="btn btn-pri btn-sm" style="margin-left:auto" data-act="editMaster" data-tab="students" data-id="'+esc(s.id)+'">✏️ Edit in Master</button>':'')+'</div>';
   html+=sec('👤 Profile — single source, feeds every module','<div class="kv">'+
-    [['Father',s.father],['Mother',s.mother],['Parent Phone',pvVal('students','parentPhone',s.parentPhone,s)],['Email',pvVal('students','email',s.email,s)],['DOB',fmtDate(s.dob)],['Blood',s.blood],['Category',s.category],['House',s.house],['Address',pvVal('students','address',s.address,s)],['Admission',fmtDate(s.admissionDate)],['Route',s.route||'—'],['Fee Plan',s.feesPlan||'—'],['Status',s.status]].map(x=>'<div><span>'+x[0]+'</span><b>'+esc(x[1]==null||x[1]===''?'—':String(x[1]))+'</b></div>').join('')+'</div>');
+    [['Father',s.father],['Mother',s.mother],['Parent Phone',pvVal('students','parentPhone',s.parentPhone,s)],['Email',pvVal('students','email',s.email,s)],['DOB',fmtDate(s.dob)],['Blood',s.blood],['Category',s.category],['House',s.house],['Address',pvVal('students','address',s.address,s)],['Admission',fmtDate(s.admissionDate)],['APAAR',s.apaar],['Route',s.route||'—'],['Fee Plan',s.feesPlan||'—'],['Status',s.status]].map(x=>'<div><span>'+x[0]+'</span><b>'+esc(x[1]==null||x[1]===''?'—':String(x[1]))+'</b></div>').join('')+'</div>');
   if(showMoney||ME.linkId===s.admNo)
   html+=sec('💰 Fees (live from Fee Collections)','<div class="kv" style="grid-template-columns:repeat(4,1fr)"><div><span>Billed</span><b>'+fmtMoney(due.total)+'</b></div><div><span>Paid</span><b>'+fmtMoney(due.paid)+'</b></div><div><span>Discount</span><b>'+fmtMoney(due.disc)+'</b></div><div><span>Due</span><b style="color:'+(due.due>0?'var(--bad)':'var(--ok)')+'">'+fmtMoney(due.due)+'</b></div></div>'+miniTable([[x=>fmtDate(x.date),'Date'],[x=>x.head,'Head'],[x=>fmtMoney(x.amount),'Amount'],[x=>x.mode,'Mode']],tbl('feeColl').filter(c=>c.admNo===s.admNo)));
   if(att!==null)html+=sec('🗓️ Attendance','<div class="kv" style="grid-template-columns:repeat(3,1fr)"><div><span>Overall</span><b>'+att+'%</b></div><div><span>Present</span><b>'+tbl('att').filter(a=>a.admNo===s.admNo&&a.st==='P').length+' days</b></div><div><span>Absent</span><b>'+tbl('att').filter(a=>a.admNo===s.admNo&&a.st==='A').length+' days</b></div></div>');
@@ -10741,6 +11245,7 @@ async function fillSchoolSelect(){
   }catch(e){}
 }
 async function boot(){
+  try{applyGroups();}catch(e){console.error(e);} // Round 38: apply the research-informed group map before the first render
   injectCss();offlineNotice();ensureTenants();
   document.title='School ERP';
   syncStatus('Starting School ERP…','warn');
