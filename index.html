@@ -349,7 +349,7 @@ a[data-act="iceEdit"]:hover{background:var(--pri-soft);outline:2px dashed #c7d2f
 .hub-cap{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;color:var(--ink);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
 .hub-cap .hub-gi{font-size:15px}
 .hub-cap .hub-cnt{margin-left:auto;font-size:11px;font-weight:800;color:var(--pri);background:#eef2ff;border-radius:10px;padding:2px 9px}
-@media(max-width:640px){.hub-grp{padding:12px 12px 12px}}
+@media(max-width:640px){.hub-grp{padding:12px 12px 12px}}.fbar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.fchip{padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:12.5px;color:var(--ink)}.fchip.on{background:var(--pri);color:#fff;border-color:var(--pri)}
 /* ---------- Round 39 design polish — cleaner, richer, more attractive (additive) ---------- */
 :root{--r:14px;--sh:0 1px 2px rgba(16,24,40,.06),0 4px 12px rgba(16,24,40,.06);--sh2:0 12px 40px rgba(16,24,40,.18);--pri3:#818cf8}
 body{background:linear-gradient(180deg,#f7f8fd,#f1f3fa) fixed!important}
@@ -2696,6 +2696,11 @@ function modDesc(m){
    scope checks only (kept minimal). An unregistered handler is blocked and audited. */
 
 const ACT_PERM={
+proctorArm:['proctor'],
+taskQ:['tasks'],
+taskQuick:['tasks'],
+grievEsc:['griev'],
+aiRefresh:['aiInsights'],
 absAlertToggle:['attStud'],
 absAlertCh:['attStud'],
 govUdiseCsv:['govData'],
@@ -4813,6 +4818,65 @@ function scrReports(){
 
 M('apps','Apps Center','📱','Dashboards',()=>renderHub());
 
+// ---------- AI Insights (Round 40, MultiSchoolV2 flagship) ----------
+// Honest rule-based insight engine: every card is computed live from ERP tables, no invented data.
+function scrAIIns(){
+  const out=[];
+  const safe=f=>{try{return f()}catch(e){return null}};
+  // 1 Fees trend
+  safe(()=>{
+    const m=today().slice(0,7),pm=(()=>{const d=new Date(today()+'T00:00:00');d.setMonth(d.getMonth()-1);return d.toISOString().slice(0,7)})();
+    const sum=(mm)=>tbl('feeColl').filter(inSession).filter(r=>String(r.date||'').slice(0,7)===mm).reduce((a,r)=>a+(+r.amount||0),0);
+    const cur=sum(m),prev=sum(pm);
+    if(cur||prev){const d=prev?Math.round((cur-prev)/prev*100):100;
+      out.push({sev:d>=0?'ok':'warn',icon:'💰',title:'Fee collection '+m,detail:'This month ₹'+cur.toLocaleString('en-IN')+' vs last month ₹'+prev.toLocaleString('en-IN')+' ('+(d>=0?'+':'')+d+'%).',act:d>=0?'Momentum is good — keep reminder cadence.':'Send scheduled fee reminders (Fee Days + late fines) to recover the dip.'});}
+  });
+  // 2 Attendance today
+  safe(()=>{
+    const t=today(),rows=tbl('att').filter(inSession).filter(r=>r.date===t&&['P','A','L','H'].includes(r.st));
+    if(rows.length){const abs=rows.filter(r=>r.st==='A').length,p=Math.round(abs/rows.length*100);
+      out.push({sev:p>15?'bad':p>8?'warn':'ok',icon:'🙋',title:'Absenteeism today ('+t+')',detail:abs+' of '+rows.length+' marked students absent ('+p+'%).',act:p>8?'Instant Absent Alerts are on — follow up with class teachers for repeated absentees.':'Attendance is healthy.'});}
+  });
+  // 3 Admission funnel
+  safe(()=>{
+    const e=tbl('enq').filter(inSession);
+    if(e.length){const won=e.filter(x=>/admit|enroll|convert/i.test(x.status||x.stage||'')).length;
+      out.push({sev:won/Math.max(e.length,1)<0.2?'warn':'ok',icon:'🎓',title:'Admission funnel',detail:e.length+' enquiries, '+won+' converted ('+Math.round(won/e.length*100)+'%).',act:'Follow up on stale leads with the Lead CRM reminders.'});}
+  });
+  // 4 Library overdue
+  safe(()=>{
+    const od=tbl('libIssue').filter(inSession).filter(r=>!r.returnDate&&r.issueDate&&r.issueDate<today()).length;
+    if(od)out.push({sev:'warn',icon:'📚',title:'Library returns pending',detail:od+' book(s) not yet returned.',act:'Send overdue reminders / apply late-return fines.'});
+  });
+  // 5 Compliance expiries
+  safe(()=>{
+    let ex=[];['licenses','affil'].forEach(t=>safe(()=>tbl(t).filter(inSession).forEach(r=>{const d=r.expiry||r.to;if(d&&d>=today()&&d<=new Date(Date.now()+30*864e5).toISOString().slice(0,10))ex.push((t==='licenses'?r.name:'Affiliation')+' — '+d)})));
+    if(ex.length)out.push({sev:'bad',icon:'🏛️',title:'Compliance expiring ≤30 days',detail:ex.slice(0,3).join(' • ')+(ex.length>3?' +'+(ex.length-3)+' more':''),act:'Renew before expiry — see Licenses & Renewals / Affiliation.'});
+  });
+  // 6 Overdue tasks
+  safe(()=>{
+    const od=tbl('tasks').filter(inSession).filter(t=>t.status!=='Done'&&t.due&&t.due<today()).length;
+    if(od)out.push({sev:'warn',icon:'✅',title:'Overdue staff tasks',detail:od+' task(s) past due date.',act:'Open Task Manager → nudge assignees.'});
+  });
+  // 7 Grievances
+  safe(()=>{
+    const g=tbl('griev').filter(inSession);const escc=g.filter(x=>x.status==='Escalated').length,br=g.filter(x=>x.slaDate&&x.slaDate<today()&&!['Resolved','Closed'].includes(x.status)).length;
+    if(esc||br)out.push({sev:'bad',icon:'🎫',title:'Grievance attention needed',detail:escc+' escalated • '+br+' SLA breached.',act:'Open Grievance Desk → resolve or reassign.'});
+  });
+  // 8 Leave approvals pending
+  safe(()=>{
+    const p=tbl('leaveReq').filter(inSession).filter(r=>r.status==='Pending').length+tbl('stuLeave').filter(inSession).filter(r=>r.status==='Pending').length;
+    if(p)out.push({sev:p>5?'warn':'ok',icon:'🏖️',title:'Leave requests pending',detail:p+' request(s) awaiting approval.',act:'Approve in Approvals — approved days auto-mark in attendance.'});
+  });
+  if(!out.length)out.push({sev:'ok',icon:'🤖',title:'All clear',detail:'No risk signals found in current data.',act:'Insights appear as data grows — fees, attendance, library, tasks, grievances.'});
+  const sevB={ok:'b-ok',warn:'b-warn',bad:'b-bad'};
+  $('#main').innerHTML='<div class="page-h"><div><h1>🤖 AI Insights</h1><div class="sub">Rule-based insights computed live from your ERP data — fee trends, absenteeism, admission funnel, library, compliance, tasks, grievances. No invented numbers.</div></div><button class="btn btn-ghost" data-act="aiRefresh">🔄 Recompute</button></div>'+
+  '<div class="gov-grid">'+out.map(o=>'<div class="card"><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span style="font-size:22px">'+o.icon+'</span><b>'+esc(o.title)+'</b><span class="badge '+sevB[o.sev]+'" style="margin-left:auto">'+o.sev.toUpperCase()+'</span></div><p class="small">'+esc(o.detail)+'</p><p class="small muted" style="margin-top:4px">➜ '+esc(o.act)+'</p></div>').join('')+'</div>'+
+  '<p class="small muted" style="margin-top:10px">'+out.length+' insight(s) • recomputed every time you open this screen • '+esc(SESS())+' session</p>';
+}
+M('aiInsights','AI Insights','🤖','Dashboards',()=>scrAIIns(),{desc:'Rule-based insight engine: fee trend, absenteeism, admission funnel, library overdue, compliance expiries, overdue tasks, grievance SLA — computed live, no invented data'});
+ACT.aiRefresh=()=>{scrAIIns();toast('Insights recomputed from live data','ok');};
+
 GD('studash','Student Dashboard','🎓','Dashboards',{kpis:[
   {i:'🎓',c:'#6366f1',v:()=>String(scoped('students').length),l:'My Record'},
   {i:'🗓️',c:'#10b981',v:()=>{const a=scoped('attStud').filter(x=>x.date===today());return a.length?Math.round(a.filter(x=>x.st==='P').length*100/a.length)+'%':'—';},l:'Attendance Today'},
@@ -5129,6 +5193,44 @@ defT('msRem','Teacher Remarks',[['student','Student','text',{req:1}],['exam','Ex
 defT('datesheet','Datesheets',[['exam','Exam','text',{req:1}],['class','Class','sel',{o:dy}],['subject','Subject','text'],['date','Exam Date','date'],['time','Time','text'],['room','Room','text']],{ses:true});
 
 defT('oeTopics','Chapters & Topics',[['class','Class','sel',{o:dy}],['subject','Subject','text'],['chapter','Chapter','text'],['topic','Topic','text'],['status','Status','sel',{o:['Planned','Taught','Tested']}]],{ses:true});
+
+// ---------- Exam Proctoring (Round 40, Edunext PowerTEST pattern) ----------
+// Arms a global monitor: tab-switches, window blur, copy/right-click attempts are logged while a
+// test-like screen (oc*/asm*) is open or the monitor is manually armed. Honest local detection.
+let PROCTOR={on:false,auto:true};
+if(typeof document!=='undefined'&&!window.__proctorHook){
+  window.__proctorHook=1;
+  const pEv=(sev,ev)=>()=>{
+    if(!ME||!DB)return;
+    if(!PROCTOR.on&&!(PROCTOR.auto&&CUR&&CUR.mod&&/^(oc|asm)/.test(CUR.mod)))return;
+    const stu=(ME.role==='student')?(tbl('students').find(s=>String(s.admNo)===String(ME.linkId))||{}):{};
+    tbl('proctorLog').push({id:uid('pl'),ses:SESS(),date:today(),time:new Date().toTimeString().slice(0,8),who:ME.user||'me',student:stu.name||ME.user||'',admNo:stu.admNo||(ME.role==='student'?ME.linkId:''),screen:CUR.mod||'',event:ev,severity:sev,reviewed:'No'});
+    save();
+    if(sev==='High')toast('Proctoring: '+ev+' logged','warn');
+  };
+  document.addEventListener('visibilitychange',pEv('High','Tab switch / left page'));
+  window.addEventListener('blur',pEv('Medium','Window lost focus'));
+  document.addEventListener('copy',pEv('Medium','Copy attempt'));
+  document.addEventListener('contextmenu',pEv('Low','Right-click attempt'));
+}
+function scrProctor(){
+  const rows=tbl('proctorLog').filter(inSession);
+  const hi=rows.filter(r=>r.severity==='High').length,un=rows.filter(r=>r.reviewed==='No').length;
+  const byStu={};rows.forEach(r=>{if(r.admNo)byStu[r.admNo]=(byStu[r.admNo]||0)+1;});
+  const top=Object.keys(byStu).sort((a,b)=>byStu[b]-byStu[a]).slice(0,6);
+  $('#main').innerHTML='<div class="page-h"><div><h1>🛡️ Exam Proctoring</h1><div class="sub">Edunext PowerTEST-style online-exam monitor — tab-switch / focus-loss / copy attempts are detected live on test screens and logged for review</div></div><div style="display:flex;gap:8px">'+(can('proctor','e')?'<button class="btn '+(PROCTOR.on?'btn-pri':'btn-ghost')+'" data-act="proctorArm">'+(PROCTOR.on?'⏺ Monitoring ON':'⏸ Monitor armed OFF')+'</button>':'<span class="badge b-mut">View only</span>')+'</div></div>'+
+  '<div class="kpis">'+
+  '<div class="kpi"><b>'+rows.length+'</b><span>Events logged (session)</span></div>'+
+  '<div class="kpi"><b>'+hi+'</b><span>High severity (tab switches)</span></div>'+
+  '<div class="kpi"><b>'+un+'</b><span>Awaiting review</span></div>'+
+  '<div class="kpi"><b>'+Object.keys(byStu).length+'</b><span>Students flagged</span></div>'+
+  '</div>'+
+  '<div class="card"><h3 style="margin-bottom:6px">👤 Most flagged students</h3>'+(top.length?'<table class="dt"><thead><tr><th>Admission No</th><th>Events</th></tr></thead><tbody>'+top.map(a=>'<tr><td>'+esc(a)+'</td><td>'+byStu[a]+'</td></tr>').join('')+'</tbody></table>':'<p class="muted small">No student events yet — arm the monitor and open a course/assessment screen, or let the auto-arm watch oc*/asm* screens.</p>')+'</div>'+
+  '<div class="card"><h3 style="margin-bottom:6px">📋 Event log</h3><table class="dt"><thead><tr><th>Date</th><th>Time</th><th>Who</th><th>Student</th><th>Screen</th><th>Event</th><th>Severity</th><th>Reviewed</th></tr></thead><tbody>'+(rows.slice(0,30).map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.time||'')+'</td><td>'+esc(r.who)+'</td><td>'+esc(r.student||'—')+'</td><td>'+esc(r.screen)+'</td><td>'+esc(r.event)+'</td><td><span class="badge '+(r.severity==='High'?'b-bad':r.severity==='Medium'?'b-warn':'b-mut')+'">'+esc(r.severity)+'</span></td><td>'+esc(r.reviewed)+'</td></tr>').join('')||'<tr><td colspan="8" class="muted">No events logged yet</td></tr>')+'</tbody></table></div>';
+}
+defT('proctorLog','Proctoring Log',[['date','Date','date'],['time','Time','text'],['who','User','text'],['student','Student','text'],['admNo','Admission No','text'],['screen','Screen','text'],['event','Event','text'],['severity','Severity','sel',{o:['High','Medium','Low']}],['reviewed','Reviewed?','sel',{o:['No','Yes']}]],{ses:true,note:'Filled automatically by the proctoring monitor while test screens are open — review after every online assessment'});
+M('proctor','Exam Proctoring','🛡️','Examinations',()=>scrProctor(),{desc:'PowerTEST-style online exam monitor: tab-switch, focus-loss, copy and right-click attempts detected live and logged per student for review'});
+ACT.proctorArm=()=>{if(!can('proctor','e'))return toast('Permission denied','bad');PROCTOR.on=!PROCTOR.on;audit('EDIT','proctorLog','','proctor monitor '+(PROCTOR.on?'armed ON':'armed OFF'));scrProctor();toast('Proctoring monitor '+(PROCTOR.on?'armed — events will be logged':'disarmed'),'ok');};
 
 defT('asm','Assessments',[['name','Assessment','text',{req:1}],['class','Class','sel',{o:dy}],['subject','Subject','text'],['type','Type','sel',{o:['Formative','Summative','Diagnostic']}],['date','Date','date'],['max','Max Marks','num']],{ses:true});
 
@@ -6417,6 +6519,27 @@ defT('gatePass','Gate Passes',[['ptype','Pass For','sel',{o:['Student','Staff','
 defT('phoneLog','Phone Log',[['date','Date','date'],['fromT','From','text'],['to','To','text'],['subject','Subject','text'],['notes','Notes','text']]);
 
 defT('complaints','Complaints',[['from','From','text',{req:1}],['subject','Subject','text'],['date','Date','date'],['status','Status','sel',{o:['Open','In Progress','Resolved']}],['assigned','Assigned To','text'],['resolution','Resolution','txt',{w2:1}]]);
+
+// ---------- Grievance Desk (Round 40, Edunext Grievance Management) ----------
+function scrGriev(){
+  const rows=tbl('griev').filter(inSession);
+  const open=rows.filter(g=>!['Resolved','Closed'].includes(g.status||'Filed'));
+  const esct=open.filter(g=>g.status==='Escalated');
+  const sla=open.filter(g=>g.slaDate&&g.slaDate<today());
+  $('#main').innerHTML='<div class="page-h"><div><h1>🎫 Grievance Desk</h1><div class="sub">Edunext-style ticketing — Filed → In Review → Escalated → Resolved → Closed, with SLA tracking and parent/student/staff categories</div></div>'+(can('griev','e')?'<button class="btn btn-pri" data-act="grievEsc">⬆️ Escalate oldest open ticket</button>':'<span class="badge b-mut">View only</span>')+'</div>'+
+  '<div class="kpis">'+
+  '<div class="kpi"><b>'+rows.length+'</b><span>Total tickets</span></div>'+
+  '<div class="kpi"><b>'+open.length+'</b><span>Open</span></div>'+
+  '<div class="kpi"><b class="'+(esc.length?'t-bad':'')+'">'+esc.length+'</b><span>Escalated</span></div>'+
+  '<div class="kpi"><b class="'+(sla.length?'t-bad':'')+'">'+sla.length+'</b><span>SLA breached</span></div>'+
+  '</div>'+
+  '<div class="card"><table class="dt"><thead><tr><th>Ticket</th><th>From</th><th>Role</th><th>Category</th><th>Subject</th><th>Priority</th><th>Status</th><th>SLA</th><th>Feedback</th></tr></thead><tbody>'+
+  (rows.slice(0,25).map(g=>'<tr><td><b>'+esc(g.ticket||g.id)+'</b></td><td>'+esc(g.name||'—')+'</td><td>'+esc(g.role||'—')+'</td><td>'+esc(g.category||'—')+'</td><td>'+esc(g.subject||'')+'</td><td><span class="badge '+(g.priority==='High'?'b-bad':'b-mut')+'">'+esc(g.priority||'Medium')+'</span></td><td><span class="badge '+(['Resolved','Closed'].includes(g.status)?'b-ok':g.status==='Escalated'?'b-bad':'b-info')+'">'+esc(g.status||'Filed')+'</span></td><td>'+esc(g.slaDate||'—')+'</td><td>'+(g.feedback?esc(g.feedback+'/5'):'—')+'</td></tr>').join('')||'<tr><td colspan="9" class="muted">No grievances filed — add rows in the Grievance Desk table</td></tr>')+'</tbody></table></div>'+
+  '<p class="small muted">SLA: 5 working days from filing — set on each ticket. Escalation bumps priority to High and flags the ticket for the Principal.</p>';
+}
+defT('griev','Grievance Desk',[['ticket','Ticket No','text',{def:()=>'GRV-'+String(Date.now()).slice(-6)}],['name','Complainant','text',{req:1}],['role','Role','sel',{o:['Parent','Student','Staff','Vendor','Other']}],['category','Category','sel',{o:['Academics','Fees','Transport','Hostel','Staff Behaviour','Infrastructure','Examination','Other']}],['subject','Subject','text',{req:1}],['detail','Detail','txt',{w2:1}],['priority','Priority','sel',{o:['Low','Medium','High'],def:'Medium'}],['status','Status','sel',{o:['Filed','In Review','Escalated','Resolved','Closed'],def:'Filed'}],['assignedTo','Assigned To','text'],['slaDate','SLA Due','date',{hint:'Resolve within 5 working days'}],['resolvedOn','Resolved On','date'],['feedback','Feedback (1-5)','num']],{ses:true,note:'Edunext Grievance Management pattern — every ticket is tracked to closure with SLA and feedback rating'});
+M('griev','Grievance Desk','🎫','Front Office',()=>scrGriev(),{desc:'Ticket-based grievance management: Filed → In Review → Escalated → Resolved → Closed, SLA tracking and feedback rating — Edunext 2024 pattern'});
+ACT.grievEsc=()=>{if(!can('griev','e'))return toast('Permission denied','bad');const open=tbl('griev').filter(inSession).filter(g=>!['Resolved','Closed','Escalated'].includes(g.status||''));if(!open.length)return toast('No open tickets to escalate','warn');const g=open.sort((a,b)=>(a.date||'')<(b.date||'')?-1:1)[0];g.status='Escalated';g.priority='High';audit('EDIT','griev','','ticket '+g.ticket+' escalated');save();scrGriev();toast('Ticket '+g.ticket+' escalated to Principal','warn');};
 
 defT('appts','Appointments',[['with','With','text'],['who','Person','text'],['date','Date','date'],['time','Time','time'],['purpose','Purpose','text'],['status','Status','sel',{o:['Confirmed','Done','Cancelled']}]]);
 
@@ -8383,6 +8506,29 @@ ACT.psPrintAll=()=>{
 defT('salTpl','Salary Templates',[['name','Template','text',{req:1}],['basic','Basic','money'],['hra','HRA','money'],['da','DA','money'],['deductions','Deductions','money']]);
 
 defT('apprCyc','Appraisal Cycles',[['name','Cycle','text',{req:1}],['period','Period','text'],['status','Status','sel',{o:['Draft','Open','Closed']}]]);
+
+// ---------- Task Manager (Round 40, Edunext Task Management) ----------
+function scrTasks(){
+  const rows=tbl('tasks').filter(inSession);
+  const mine=rows.filter(t=>ME&&String(t.assignedTo)===String(ME.linkId)||t.assignedBy===ME.user);
+  const open=rows.filter(t=>t.status!=='Done'),od=rows.filter(t=>t.status!=='Done'&&t.due&&t.due<today());
+  const q=(ACT.__taskQ||'All');
+  const list=rows.filter(t=>q==='All'||t.status===q).sort((a,b)=>(a.due||'')<(b.due||'')?-1:1);
+  $('#main').innerHTML='<div class="page-h"><div><h1>✅ Task Manager</h1><div class="sub">Edunext-style staff task assignment — priorities, due dates, progress and one-click status cycle</div></div>'+(can('tasks','e')?'<button class="btn btn-pri" data-act="taskQuick">🔄 Quick status (selected row on the Tasks table)</button>':'')+'</div>'+
+  '<div class="kpis">'+
+  '<div class="kpi"><b>'+rows.length+'</b><span>Total tasks</span></div>'+
+  '<div class="kpi"><b>'+open.length+'</b><span>Open</span></div>'+
+  '<div class="kpi"><b class="'+(od.length?'t-bad':'')+'">'+od.length+'</b><span>Overdue</span></div>'+
+  '<div class="kpi"><b>'+mine.length+'</b><span>Mine</span></div>'+
+  '</div>'+
+  '<div class="fbar">'+['All','Blocked','Done','In Progress','Open'].map(s=>'<button class="fchip'+(q===s?' on':'')+'" data-act="taskQ" data-q="'+s+'">'+s+'</button>').join('')+'</div>'+
+  '<div class="card"><table class="dt"><thead><tr><th>Title</th><th>Assigned To</th><th>By</th><th>Due</th><th>Priority</th><th>Status</th><th>Progress %</th></tr></thead><tbody>'+
+  (list.slice(0,25).map(t=>'<tr><td>'+esc(t.title)+'</td><td>'+esc(t.assignedToName||t.assignedTo||'—')+'</td><td>'+esc(t.assignedBy||'—')+'</td><td>'+esc(t.due||'—')+'</td><td><span class="badge '+(t.priority==='Urgent'||t.priority==='High'?'b-bad':t.priority==='Medium'?'b-warn':'b-mut')+'">'+esc(t.priority||'Medium')+'</span></td><td><span class="badge '+(t.status==='Done'?'b-ok':t.status==='Blocked'?'b-bad':'b-info')+'">'+esc(t.status||'Open')+'</span></td><td>'+esc(String(t.progress||0)+'%')+'</td></tr>').join('')||'<tr><td colspan="7" class="muted">No tasks'+(q!=='All'?' in "'+esc(q)+'"':'')+' — add from the Tasks table (Payroll &amp; HR)</td></tr>')+'</tbody></table></div>';
+}
+defT('tasks','Tasks',[['title','Task','text',{req:1}],['assignedTo','Assign To (staff)','ref',{ref:'staff',req:1,hint:'Pick the staff member responsible'}],['assignedToName','Assignee Name','text',{hint:'Optional display name'}],['assignedBy','Assigned By','text',{def:()=>ME&&ME.user||''}],['due','Due Date','date'],['priority','Priority','sel',{o:['Low','Medium','High','Urgent'],def:'Medium'}],['status','Status','sel',{o:['Open','In Progress','Blocked','Done'],def:'Open'}],['progress','Progress %','num'],['notes','Notes','txt',{w2:1}]],{ses:true,note:'Edunext-style Task Management — admins and heads assign, staff update status and progress'});
+M('tasks','Task Manager','✅','Payroll & HR',()=>scrTasks(),{desc:'Assign and track staff tasks with priority, due date, progress % and one-click status cycle — Edunext Task Management pattern'});
+ACT.taskQ=el=>{ACT.__taskQ=el.dataset.q||'All';scrTasks();};
+ACT.taskQuick=()=>{if(!can('tasks','e'))return toast('Permission denied','bad');const rows=tbl('tasks').filter(inSession);if(!rows.length)return toast('No tasks yet — add rows in the Tasks table first','warn');const cyc=['Open','In Progress','Blocked','Done'];const t=rows[rows.length-1];t.status=cyc[(cyc.indexOf(t.status||'Open')+1)%4];if(t.status==='Done')t.progress=100;audit('EDIT','tasks','','task quick status -> '+t.status+' ('+t.title+')');save();scrTasks();toast('Last task "'+t.title+'" -> '+t.status,'ok');};
 
 defT('apprCrit','Appraisal Criteria',[['name','Criterion','text',{req:1}],['weight','Weight %','num'],['desc','Description','text']]);
 
